@@ -9,6 +9,7 @@ use glam::Vec3;
 use val_core::config::{AppConfig, EmitterConfig, MaterialConfig};
 
 use crate::audio_workbench::AudioWorkbench;
+use crate::presets::PresetRequest;
 use crate::renderer::{CamUniform, EmitterListenerResult};
 use crate::state::PlaybackState;
 
@@ -186,7 +187,18 @@ impl UiTheme {
 }
 
 pub struct UiState {
+    pub results: crate::results::ResultsState,
+    /// Preset names found in `configs/`, refreshed on demand.
+    pub presets: Vec<String>,
+    pub selected_preset: Option<String>,
+    pub preset_name: String,
+    /// Rebuild the scene immediately after a preset is loaded.
+    pub preset_auto_apply: bool,
+    pub preset_request: Option<PresetRequest>,
+    pub presets_loaded: bool,
     pub selected_emitter: usize,
+    /// Sum every emitter's histogram channel in the wave-field view (true) or show only the selected one.
+    pub show_all_emitters: bool,
     pub selected_material: usize,
     /// Last scene viewport rectangle in egui points. Input routing uses this
     /// instead of egui's generic consumed flag so camera drags work in the
@@ -196,6 +208,11 @@ pub struct UiState {
     pub show_boundaries: bool,
     /// Draw the sampled packet paths recorded by the transport compute shader.
     pub debug_show_rays: bool,
+    /// Multiplier on packet-path line alpha (1 = default; lower to separate overlapping traces).
+    pub ray_opacity: f32,
+    /// Live multipliers for the wave-field view; applied per frame, no scene rebuild.
+    pub wave_opacity: f32,
+    pub wave_gain: f32,
     /// Active viewport presentation tab. Only Paths and WaveField are currently rendered.
     pub viewport_mode: ViewportMode,
     pub theme: UiTheme,
@@ -211,11 +228,22 @@ pub struct UiState {
 impl Default for UiState {
     fn default() -> Self {
         Self {
+            results: crate::results::ResultsState::default(),
+            presets: Vec::new(),
+            selected_preset: None,
+            preset_name: String::new(),
+            preset_auto_apply: true,
+            preset_request: None,
+            presets_loaded: false,
             selected_emitter: 0,
+            show_all_emitters: true,
             selected_material: 0,
             viewport_rect: None,
             show_boundaries: true,
             debug_show_rays: false,
+            ray_opacity: 1.0,
+            wave_opacity: 1.0,
+            wave_gain: 1.0,
             viewport_mode: ViewportMode::WaveField,
             theme: UiTheme::load(),
             audio_path: String::new(),
@@ -242,6 +270,11 @@ pub fn draw(
     let mut action = UiAction::None;
     audio.ensure_default_paths();
     state.theme.apply(ctx);
+    if !state.presets_loaded {
+        state.presets_loaded = true;
+        state.preset_request = Some(PresetRequest::Refresh);
+    }
+    crate::results::draw_window(ctx, &mut state.results, &state.presets);
 
     // 1) Application menu and command toolbar (Blender / CAD-style layout).
     egui::TopBottomPanel::top("val_main_toolbar").show(ctx, |ui| {
@@ -284,10 +317,10 @@ pub fn draw(
                 ui.label("Virtual Acoustic Laboratory");
             });
             ui.separator();
-            if ui.button("▶ Run / Pause").clicked() {
+            if ui.button("Run / Pause").clicked() {
                 playback.toggle_pause();
             }
-            if ui.button("↺ Reset").clicked() {
+            if ui.button("Reset").clicked() {
                 playback.reset();
             }
             ui.separator();
@@ -296,6 +329,29 @@ pub fn draw(
             }
             if ui.button("Save").clicked() {
                 action = UiAction::Save;
+            }
+            ui.separator();
+            ui.label("Preset");
+            if ui.small_button("<").on_hover_text("Previous preset").clicked() {
+                state.preset_request = Some(PresetRequest::Step(-1));
+            }
+            let current_preset = state.selected_preset.clone().unwrap_or_else(|| "(none)".into());
+            egui::ComboBox::from_id_source("preset_combo")
+                .selected_text(current_preset)
+                .show_ui(ui, |ui| {
+                    for name in state.presets.clone() {
+                        let selected = state.selected_preset.as_deref() == Some(name.as_str());
+                        if ui.selectable_label(selected, &name).clicked() {
+                            state.preset_request = Some(PresetRequest::Load(name));
+                        }
+                    }
+                });
+            if ui.small_button(">").on_hover_text("Next preset").clicked() {
+                state.preset_request = Some(PresetRequest::Step(1));
+            }
+            ui.separator();
+            if ui.selectable_label(state.results.open, "Results").clicked() {
+                state.results.open = !state.results.open;
             }
         });
     });
@@ -312,11 +368,12 @@ pub fn draw(
                 egui::CollapsingHeader::new(format!("Emitters ({})", config.emitters.len()))
                     .default_open(true)
                     .show(ui, |ui| {
+                        ui.checkbox(&mut state.show_all_emitters, "Show all emitters in wave field");
                         for (index, emitter) in config.emitters.iter().enumerate() {
                             if ui
                                 .selectable_label(
                                     state.selected_emitter == index,
-                                    format!("◉ {}", emitter.name),
+                                    format!("E: {}", emitter.name),
                                 )
                                 .clicked()
                             {
@@ -332,7 +389,7 @@ pub fn draw(
                             if ui
                                 .selectable_label(
                                     state.selected_material == index,
-                                    format!("▧ {}", material.name),
+                                    format!("M: {}", material.name),
                                 )
                                 .clicked()
                             {
@@ -387,6 +444,7 @@ pub fn draw(
                         .default_open(true)
                         .show(ui, |ui| {
                             ui.checkbox(&mut state.show_boundaries, "Show world/material boundaries");
+                            ui.add(egui::Slider::new(&mut state.ray_opacity, 0.02..=10.0).logarithmic(true).text("Ray opacity"));
                             ui.small("Use the Packet paths tab to show the sampled GPU packet trajectories.");
                             ui.small("Ray view draws a deterministic sample of actual GPU packet paths; the energy solve still uses every configured packet.");
                             ui.small("Line color identifies the emitter; brightness follows the packet's remaining energy.");
@@ -429,7 +487,7 @@ pub fn draw(
                                     "Listener input ready · {:.2} s · {} Hz · {} channel(s)",
                                     clip.duration_seconds(), clip.sample_rate_hz, clip.source_channels
                                 ));
-                                if ui.button("Propagate recording through material → listener").clicked() {
+                                if ui.button("Propagate recording through material -> listener").clicked() {
                                     action = UiAction::ProcessAudio;
                                 }
                             }
@@ -490,7 +548,7 @@ pub fn draw(
                         .default_open(true)
                         .show(ui, |ui| {
                             ui.horizontal(|ui| {
-                                if ui.button("＋ Add emitter").clicked() {
+                                if ui.button("+ Add emitter").clicked() {
                                     let mut emitter = EmitterConfig::default();
                                     emitter.name = unique_name("emitter", config.emitters.iter().map(|item| item.name.as_str()));
                                     emitter.position_mm = [
@@ -558,7 +616,7 @@ pub fn draw(
                         .default_open(true)
                         .show(ui, |ui| {
                             ui.horizontal(|ui| {
-                                if ui.button("＋ Add material").clicked() {
+                                if ui.button("+ Add material").clicked() {
                                     let mut material = MaterialConfig::default();
                                     material.name = unique_name("felt", config.materials.iter().map(|item| item.name.as_str()));
                                     let voxel = config.world.voxel_size_mm;
@@ -621,12 +679,12 @@ pub fn draw(
                                 }
                                 ui.separator();
                                 ui.label("Transport properties");
-                                scalar(ui, "Absorption σa (m⁻¹)", &mut material.sigma_a_m_inv, 0.5, 0.0..=10_000.0);
-                                scalar(ui, "Scattering σs (m⁻¹)", &mut material.sigma_s_m_inv, 0.5, 0.0..=10_000.0);
+                                scalar(ui, "Absorption sigma_a (1/m)", &mut material.sigma_a_m_inv, 0.5, 0.0..=10_000.0);
+                                scalar(ui, "Scattering sigma_s (1/m)", &mut material.sigma_s_m_inv, 0.5, 0.0..=10_000.0);
                                 scalar(ui, "Anisotropy g", &mut material.anisotropy_g, 0.01, -0.99..=0.99);
                                 scalar(ui, "Sound speed (m/s)", &mut material.sound_speed_mps, 1.0, 40.0..=343.0);
-                                scalar(ui, "Bulk density (kg/m³)", &mut material.density_kg_m3, 1.0, 0.1..=10_000.0);
-                                scalar(ui, "Effective density (kg/m³)", &mut material.effective_density_kg_m3, 0.05, 0.1..=100.0);
+                                scalar(ui, "Bulk density (kg/m^3)", &mut material.density_kg_m3, 1.0, 0.1..=10_000.0);
+                                scalar(ui, "Effective density (kg/m^3)", &mut material.effective_density_kg_m3, 0.05, 0.1..=100.0);
                                 scalar(ui, "Porosity", &mut material.porosity, 0.01, 0.0..=1.0);
                                 scalar(ui, "Absorption frequency exponent", &mut material.absorption_frequency_exponent, 0.01, -2.0..=4.0);
                                 scalar(ui, "Scattering frequency exponent", &mut material.scattering_frequency_exponent, 0.01, -2.0..=4.0);
@@ -640,7 +698,7 @@ pub fn draw(
                                         ui.selectable_value(&mut material.gradient_axis, 2, "Z");
                                     });
                                 scalar(ui, "Gradient strength", &mut material.gradient_strength, 0.01, 0.0..=5.0);
-                                scalar(ui, "Clump scale (m⁻¹)", &mut material.clump_scale_per_m, 1.0, 0.1..=10_000.0);
+                                scalar(ui, "Clump scale (1/m)", &mut material.clump_scale_per_m, 1.0, 0.1..=10_000.0);
                                 scalar(ui, "Clump strength", &mut material.clump_strength, 0.01, 0.0..=1.0);
                                 ui.separator();
                                 ui.label("Appearance");
@@ -670,8 +728,8 @@ pub fn draw(
                             vec3_drag(ui, "Z##world", &mut config.world.dimensions_mm[2], 1.0);
                             scalar(ui, "Voxel size (mm)", &mut config.world.voxel_size_mm, 0.1, 0.1..=20.0);
                             scalar(ui, "Air sound speed (m/s)", &mut config.world.air_speed_mps, 1.0, 100.0..=500.0);
-                            scalar(ui, "Air density (kg/m³)", &mut config.world.air_density_kg_m3, 0.01, 0.1..=10.0);
-                            scalar(ui, "Air absorption (m⁻¹)", &mut config.world.air_absorption_m_inv, 0.01, 0.0..=100.0);
+                            scalar(ui, "Air density (kg/m^3)", &mut config.world.air_density_kg_m3, 0.01, 0.1..=10.0);
+                            scalar(ui, "Air absorption (1/m)", &mut config.world.air_absorption_m_inv, 0.01, 0.0..=100.0);
                             scalar(ui, "Air absorption frequency exponent", &mut config.world.air_absorption_frequency_exponent, 0.01, -2.0..=4.0);
                             ui.add(egui::DragValue::new(&mut config.world.seed).prefix("Seed "));
                         });
@@ -740,6 +798,32 @@ pub fn draw(
                         ui.label(status);
                     }
                     ui.add_space(4.0);
+                    egui::CollapsingHeader::new("Presets & macros")
+                        .default_open(true)
+                        .show(ui, |ui| {
+                            ui.horizontal(|ui| {
+                                ui.text_edit_singleline(&mut state.preset_name);
+                                if ui.button("Save as preset").clicked() {
+                                    let name = if state.preset_name.trim().is_empty() {
+                                        state.selected_preset.clone().unwrap_or_default()
+                                    } else {
+                                        state.preset_name.clone()
+                                    };
+                                    state.preset_request = Some(PresetRequest::Save(name));
+                                }
+                                if ui.button("Refresh").clicked() {
+                                    state.preset_request = Some(PresetRequest::Refresh);
+                                }
+                            });
+                            ui.checkbox(&mut state.preset_auto_apply, "Apply & rebuild immediately on load");
+                            for name in state.presets.clone() {
+                                let selected = state.selected_preset.as_deref() == Some(name.as_str());
+                                if ui.selectable_label(selected, name.as_str()).clicked() {
+                                    state.preset_request = Some(PresetRequest::Load(name));
+                                }
+                            }
+                            ui.small("Presets are TOML files in configs/. Loading replaces the draft; unsaved edits are discarded.");
+                        });
                     ui.small("Apply rebuilds the material field and precomputed GPU transport history. Save writes the current draft to val.toml.");
                 });
         });
@@ -755,15 +839,15 @@ pub fn draw(
                 ui.separator();
                 if ui
                     .button(if playback.paused {
-                        "▶ Play"
+                        "Play"
                     } else {
-                        "Ⅱ Pause"
+                        "Pause"
                     })
                     .clicked()
                 {
                     playback.toggle_pause();
                 }
-                if ui.button("↺ Reset").clicked() {
+                if ui.button("Reset").clicked() {
                     playback.reset();
                 }
                 ui.add(egui::Slider::new(&mut playback.speed, 0.05..=16.0).text("Speed"));
@@ -801,9 +885,24 @@ pub fn draw(
             ui.horizontal(|ui| {
                 ui.strong("Viewport");
                 ui.separator();
-                ui.selectable_value(&mut state.viewport_mode, ViewportMode::Paths, "① Packet paths");
-                ui.selectable_value(&mut state.viewport_mode, ViewportMode::WaveField, "② Wave field");
-                ui.selectable_value(&mut state.viewport_mode, ViewportMode::MaterialInterior, "③ Inside material");
+                ui.selectable_value(&mut state.viewport_mode, ViewportMode::Paths, "1  Packet paths");
+                ui.selectable_value(&mut state.viewport_mode, ViewportMode::WaveField, "2  Wave field");
+                ui.selectable_value(&mut state.viewport_mode, ViewportMode::MaterialInterior, "3  Inside material");
+                ui.separator();
+                match state.viewport_mode {
+                    ViewportMode::WaveField => {
+                        ui.add(egui::Slider::new(&mut state.wave_opacity, 0.05..=8.0).logarithmic(true).text("Wave opacity"));
+                        ui.add(egui::Slider::new(&mut state.wave_gain, 0.05..=50.0).logarithmic(true).text("Wave gain"));
+                        if ui.small_button("Reset").clicked() {
+                            state.wave_opacity = 1.0;
+                            state.wave_gain = 1.0;
+                        }
+                    }
+                    ViewportMode::Paths => {
+                        ui.add(egui::Slider::new(&mut state.ray_opacity, 0.02..=10.0).logarithmic(true).text("Ray opacity"));
+                    }
+                    _ => {}
+                }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     ui.label("Perspective · 3D");
                 });

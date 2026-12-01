@@ -291,6 +291,15 @@ impl Default for MaterialConfig {
 }
 
 impl AppConfig {
+    /// Strict loader for presets: parse errors are returned instead of silently falling back to defaults.
+    pub fn load(path: impl AsRef<Path>) -> Result<Self, String> {
+        let path = path.as_ref();
+        let source = fs::read_to_string(path)
+            .map_err(|error| format!("cannot read {}: {error}", path.display()))?;
+        toml::from_str::<Self>(&source)
+            .map_err(|error| format!("failed to parse {}: {error}", path.display()))
+    }
+
     pub fn load_or_default(path: impl AsRef<Path>) -> Self {
         let path = path.as_ref();
         match fs::read_to_string(path) {

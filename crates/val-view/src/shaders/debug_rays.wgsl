@@ -1,7 +1,7 @@
 struct Cam {
     pos: vec4<f32>,
     look_at: vec4<f32>,
-    up: vec4<f32>,
+    up: vec4<f32>, // w = packet-path opacity scale
     fov: f32,
     aspect: f32,
     screen: vec2<f32>,
@@ -81,7 +81,7 @@ fn vs(@builtin(vertex_index) vertex_index: u32) -> VertexOutput {
     let energy_brightness = 0.24 + 0.76 * sqrt(clamp(segment.start.w, 0.0, 1.0));
     output.color = vec4<f32>(
         segment.color.rgb * energy_brightness,
-        segment.color.a * energy_brightness,
+        clamp(segment.color.a * energy_brightness * max(cam.up.w, 0.0), 0.0, 1.0),
     );
     return output;
 }

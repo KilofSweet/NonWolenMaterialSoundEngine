@@ -2,6 +2,8 @@ mod audio;
 mod spectral;
 mod audio_workbench;
 mod camera;
+mod presets;
+mod results;
 mod renderer;
 mod shaders;
 mod state;
@@ -471,6 +473,114 @@ fn main() {
                     });
                     egui_state.handle_platform_output(&window, full_output.platform_output);
 
+                    if let Some(request) = ui_state.preset_request.take() {
+                        use crate::presets::{self, PresetRequest};
+                        let mut load_name: Option<String> = None;
+                        match request {
+                            PresetRequest::Refresh => {
+                                ui_state.presets = presets::list(presets::PRESET_DIR);
+                                status = format!("{} preset(s) in {}/", ui_state.presets.len(), presets::PRESET_DIR);
+                            }
+                            PresetRequest::Save(name) => match presets::save(presets::PRESET_DIR, &name, &draft) {
+                                Ok(saved) => {
+                                    ui_state.presets = presets::list(presets::PRESET_DIR);
+                                    status = format!("Saved preset '{saved}' to {}/", presets::PRESET_DIR);
+                                    ui_state.selected_preset = Some(saved);
+                                    ui_state.results.preset_baseline = Some(format!("{:?}", draft));
+                                    ui_state.preset_name.clear();
+                                }
+                                Err(error) => status = format!("Preset save failed: {error}"),
+                            },
+                            PresetRequest::Load(name) => load_name = Some(name),
+                            PresetRequest::Step(delta) => {
+                                ui_state.presets = presets::list(presets::PRESET_DIR);
+                                load_name = presets::neighbor(&ui_state.presets, ui_state.selected_preset.as_deref(), delta);
+                                if load_name.is_none() {
+                                    status = format!("No presets found in {}/", presets::PRESET_DIR);
+                                }
+                            }
+                        }
+                        if let Some(name) = load_name {
+                            match presets::load(presets::PRESET_DIR, &name) {
+                                Ok(loaded) => {
+                                    ui_state.results.preset_baseline = Some(format!("{:?}", loaded));
+                                    draft = loaded;
+                                    ui_state.selected_preset = Some(name.clone());
+                                    ui_state.selected_emitter = 0;
+                                    ui_state.selected_material = 0;
+                                    status = format!("Loaded preset '{name}'");
+                                    if ui_state.preset_auto_apply {
+                                        ui_action = UiAction::Apply;
+                                    } else {
+                                        status.push_str(" · press Apply & rebuild to run it");
+                                    }
+                                }
+                                Err(error) => status = format!("Preset load failed: {error}"),
+                            }
+                        }
+                        window.request_redraw();
+                    }
+
+                    {
+                        let batch_dir = crate::presets::PRESET_DIR;
+                        let res = &mut ui_state.results;
+                        if res.cancel_requested {
+                            res.cancel_requested = false;
+                            res.batch_queue.clear();
+                            if res.batch_active {
+                                res.batch_active = false;
+                                status = "Batch cancelled".into();
+                            }
+                        }
+                        if res.run_batch_requested {
+                            res.run_batch_requested = false;
+                            res.batch_queue = ui_state.presets.iter()
+                                .filter(|name| res.batch_selection.contains(*name))
+                                .cloned()
+                                .collect();
+                            res.batch_total = res.batch_queue.len();
+                            res.batch_errors.clear();
+                            res.batch_active = res.batch_total > 0;
+                        }
+                        if res.record_current_requested {
+                            res.record_current_requested = false;
+                            match renderer.as_ref() {
+                                Some(active) => {
+                                    let edited = res.preset_baseline.as_deref() != Some(format!("{:?}", config).as_str());
+                                    res.record(ui_state.selected_preset.clone(), edited, &config, &active.listener_results);
+                                    status = "Recorded current capture".into();
+                                }
+                                None => status = "Nothing to record: renderer unavailable".into(),
+                            }
+                            window.request_redraw();
+                        }
+                        if res.batch_active && ui_action == UiAction::None {
+                            match res.batch_queue.pop_front() {
+                                Some(name) => {
+                                    let done = res.batch_total - res.batch_queue.len();
+                                    match crate::presets::load(batch_dir, &name) {
+                                        Ok(loaded) => {
+                                            res.preset_baseline = Some(format!("{:?}", loaded));
+                                            draft = loaded;
+                                            ui_state.selected_preset = Some(name.clone());
+                                            ui_state.selected_emitter = 0;
+                                            ui_state.selected_material = 0;
+                                            status = format!("Batch {done}/{}: {name}", res.batch_total);
+                                            ui_action = UiAction::Apply;
+                                        }
+                                        Err(error) => res.batch_errors.push(format!("{name}: {error}")),
+                                    }
+                                }
+                                None => {
+                                    res.batch_active = false;
+                                    status = format!("Batch complete · {} run(s) in Results", res.log.runs.len());
+                                    res.open = true;
+                                }
+                            }
+                            window.request_redraw();
+                        }
+                    }
+
                     if ui_state.audio_load_requested {
                         ui_state.audio_load_requested = false;
                         let source_path = ui_state.audio_path.trim().to_owned();
@@ -656,11 +766,19 @@ fn main() {
                         UiAction::Apply => match draft.validate() {
                             Err(error) => {
                                 status = format!("Apply rejected: {error}");
+                                if ui_state.results.batch_active {
+                                    let label = ui_state.selected_preset.clone().unwrap_or_default();
+                                    ui_state.results.batch_errors.push(format!("{label}: {error}"));
+                                }
                                 window.request_redraw();
                             }
                             Ok(new_dims) => match build_medium(&draft, new_dims) {
                                 Err(error) => {
                                     status = format!("Material rebuild failed: {error}");
+                                    if ui_state.results.batch_active {
+                                        let label = ui_state.selected_preset.clone().unwrap_or_default();
+                                        ui_state.results.batch_errors.push(format!("{label}: {error}"));
+                                    }
                                     window.request_redraw();
                                 }
                                 Ok(new_medium) => {
@@ -694,6 +812,12 @@ fn main() {
                                     );
                                     egui_context_reset = true;
                                     config = draft.clone();
+                                    if ui_state.results.auto_record || ui_state.results.batch_active {
+                                        let edited = ui_state.results.preset_baseline.as_deref() != Some(format!("{:?}", config).as_str());
+                                        let captured = renderer.as_ref().map(|active| active.listener_results.clone()).unwrap_or_default();
+                                        let preset = ui_state.selected_preset.clone();
+                                        ui_state.results.record(preset, edited, &config, &captured);
+                                    }
                                     audio_workbench.capture = None;
                                     audio_workbench.status = "Configuration applied; process the loaded recording again to update its listener capture".into();
                                     held.clear();
@@ -720,7 +844,8 @@ fn main() {
 
                     // Apply may reset the camera from the newly applied config; compute
                     // the final camera uniform after processing the editor action.
-                    let cam = make_camera_uniform(&camera, screen, &config.render);
+                    let mut cam = make_camera_uniform(&camera, screen, &config.render);
+                    cam.up[3] = ui_state.ray_opacity;
                     let selected = ui_state.selected_emitter.min(config.emitters.len() - 1);
                     let emitter = &config.emitters[selected];
                     let source = [
@@ -729,13 +854,20 @@ fn main() {
                         emitter.position_mm[2] * 0.001,
                         emitter.radius_mm * 0.001,
                     ];
-                    let play = PlayUniform::from_config(
+                    let mut play = PlayUniform::from_config(
                         playback.time_us,
                         playback.frequency_hz,
                         source,
                         selected,
                         &config,
                     );
+                    play.history_counts[3] = ui_state.show_all_emitters as u32;
+                    // Live wave-field scaling: gain scales energy->intensity response,
+                    // opacity scales the alpha ceilings. No transport rebuild needed.
+                    play.visual[0] *= ui_state.wave_gain;
+                    play.visual[1] *= ui_state.wave_gain;
+                    play.history[3] = (play.history[3] * ui_state.wave_opacity).clamp(0.0, 1.0);
+                    play.visual2[3] = (play.visual2[3] * ui_state.wave_opacity).clamp(0.0, 1.0);
                     // The Apply frame's egui output belongs to the old Context/texture
                     // store. Skip its overlay once; the requested next redraw runs the
                     // new Context, which uploads its font atlas into the rebuilt renderer.

@@ -92,6 +92,8 @@ pub struct PlayUniform {
     pub visual2: [f32; 4],
     /// Exact integer histogram dimensions; kept out of f32 to avoid count precision loss.
     pub history_counts: [u32; 4],
+    /// Emitter frequencies (Hz) for up to 16 emitters; wave colour is derived from these per channel.
+    pub emitter_freqs: [[f32; 4]; 4],
 }
 
 impl PlayUniform {
@@ -141,6 +143,13 @@ impl PlayUniform {
                 config.visualization.air_wave_max_opacity,
             ],
             history_counts: [config.simulation.energy_time_bins, emitter_index as u32, config.emitters.len() as u32, 0],
+            emitter_freqs: {
+                let mut table = [[0.0f32; 4]; 4];
+                for (index, item) in config.emitters.iter().take(16).enumerate() {
+                    table[index / 4][index % 4] = item.frequency_hz;
+                }
+                table
+            },
         }
     }
 }
@@ -364,7 +373,7 @@ impl Renderer {
         // ray-march sample (which multiplied storage reads by pixels × steps).
         device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
         let energy_display_texture = device.create_texture(&wgpu::TextureDescriptor {
-            label: Some("time_filtered_world_energy_r32f"),
+            label: Some("time_filtered_world_energy_rgba32f"),
             size: wgpu::Extent3d {
                 width: medium.dim[0],
                 height: medium.dim[1],
@@ -373,7 +382,7 @@ impl Renderer {
             mip_level_count: 1,
             sample_count: 1,
             dimension: wgpu::TextureDimension::D3,
-            format: wgpu::TextureFormat::R32Float,
+            format: wgpu::TextureFormat::Rgba32Float,
             usage: wgpu::TextureUsages::STORAGE_BINDING | wgpu::TextureUsages::TEXTURE_BINDING,
             view_formats: &[],
         });
@@ -680,7 +689,7 @@ impl Renderer {
                     visibility: wgpu::ShaderStages::COMPUTE,
                     ty: wgpu::BindingType::StorageTexture {
                         access: wgpu::StorageTextureAccess::WriteOnly,
-                        format: wgpu::TextureFormat::R32Float,
+                        format: wgpu::TextureFormat::Rgba32Float,
                         view_dimension: wgpu::TextureViewDimension::D3,
                     },
                     count: None,
@@ -1139,7 +1148,7 @@ impl Renderer {
         // Camera-only redraws while paused reuse the last filtered 3D field.
         // The full-world compute reduction runs only when timeline time changes.
         let update_energy_field = self.last_energy_time_bits != Some(play.t_us.to_bits())
-            || self.last_energy_channel != Some(play.history_counts[1]);
+            || self.last_energy_channel != Some(play.history_counts[1] | (play.history_counts[3] << 16));
         if update_energy_field {
             let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
                 label: Some("time_filtered_energy_update_pass"),
@@ -1253,7 +1262,7 @@ impl Renderer {
         }
         if update_energy_field {
             self.last_energy_time_bits = Some(play.t_us.to_bits());
-            self.last_energy_channel = Some(play.history_counts[1]);
+            self.last_energy_channel = Some(play.history_counts[1] | (play.history_counts[3] << 16));
         }
         frame.present();
     }

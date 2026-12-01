@@ -89,6 +89,15 @@ fn is_inside_material(position: vec3<f32>) -> bool {
     return false;
 }
 
+fn air_chroma_at(position: vec3<f32>) -> vec3<f32> {
+    let world_max = vec3<f32>(dim.dims.xyz) * dim.spacing.x;
+    if (any(position < vec3<f32>(0.0)) || any(position >= world_max)) {
+        return vec3<f32>(0.0);
+    }
+    let cell = vec3<u32>(floor(position / dim.spacing.x));
+    return textureLoad(live_energy_tex, vec3<i32>(cell), 0).yzw;
+}
+
 fn air_energy_at(position: vec3<f32>) -> f32 {
     let world_max = vec3<f32>(dim.dims.xyz) * dim.spacing.x;
     if (any(position < vec3<f32>(0.0)) || any(position >= world_max)) {
@@ -168,7 +177,10 @@ fn fs(@builtin(position) frag_coord: vec4<f32>) -> @location(0) vec4<f32> {
                 let intensity = 1.0 - exp(-energy * play.visual.x);
                 if (intensity > 0.001) {
                     let air_alpha = clamp(intensity * play.visual2.w, 0.0, play.visual2.w);
-                    let air_color = air_wave_col * (0.32 + 0.68 * intensity);
+                    // Colour comes from the emitters' own frequencies; fall back to the global hue.
+                    let cell_chroma = air_chroma_at(p);
+                    let wave_col = select(air_wave_col, cell_chroma, dot(cell_chroma, cell_chroma) > 1e-6);
+                    let air_color = wave_col * (0.32 + 0.68 * intensity);
                     color += air_color * air_alpha * air_transmittance;
                     air_transmittance *= 1.0 - air_alpha;
                 }
