@@ -1,195 +1,200 @@
 <a id="readme-top"></a>
 
 <div align="center">
+  <p><strong>English</strong> · <a href="README.ru.md">Русский</a></p>
   <h1>VAL</h1>
-  <p><strong>Virtual Acoustic Laboratory — виртуальная акустическая лаборатория</strong></p>
-  <p>GPU-моделирование переноса акустической энергии в воздухе и пористых материалах.</p>
+  <p><strong>Virtual Acoustic Laboratory</strong></p>
+  <p>GPU simulation of acoustic energy transport through air and porous materials.</p>
 </div>
 
 ---
 
-## Содержание
+## Contents
 
-1. [О проекте](#about-the-project)
-   - [Используемые технологии](#built-with)
-   - [Архитектура](#architecture)
-   - [Модель и текущие ограничения](#current-model-and-limitations)
-2. [Начало работы](#getting-started)
-   - [Требования](#prerequisites)
-   - [Установка и запуск](#installation)
-3. [Использование](#usage)
-   - [Редактор конфигурации](#runtime-editor)
-   - [Конфигурация](#configuration)
-   - [Элементы управления](#controls)
-4. [Благодарности](#acknowledgments)
+1. [About the project](#about-the-project)
+   - [Built with](#built-with)
+   - [Architecture](#architecture)
+   - [Model and current limitations](#current-model-and-limitations)
+2. [Getting started](#getting-started)
+   - [Prerequisites](#prerequisites)
+   - [Installation and running](#installation)
+3. [Usage](#usage)
+   - [Runtime editor](#runtime-editor)
+   - [Configuration](#configuration)
+   - [Controls](#controls)
+4. [Audio import and virtual listener](#audio-and-listener)
+5. [Acknowledgments](#acknowledgments)
 
-<p align="right">(<a href="#readme-top">Наверх</a>)</p>
+<p align="right">(<a href="#readme-top">Back to top</a>)</p>
 
 ---
 
 <a id="about-the-project"></a>
-## О проекте
+## About the project
 
-**VAL (Virtual Acoustic Laboratory)** — экспериментальное настольное приложение для исследования переноса акустической энергии через воздух и пористые материалы, например войлок. Проект объединяет настраиваемую трёхмерную область, GPU-расчёт траекторий энергетических пакетов, временную историю энергии и объёмную визуализацию.
+**VAL (Virtual Acoustic Laboratory)** is an experimental desktop application for studying acoustic energy transport through air and porous materials such as felt. It combines a configurable 3D domain, GPU computation of energy-packet trajectories, a time history of energy and volumetric visualization.
 
-Сцена не ограничена одним заранее заданным объектом. В одном мире можно разместить несколько независимых областей войлока и несколько источников звука. Геометрия областей, коэффициенты переноса, положение и направленность источников, временные параметры и настройки визуализации хранятся в `val.toml` и доступны для изменения в интерфейсе приложения.
+The scene is not limited to one predefined object. A single world can hold several independent felt regions and several sound sources. Region geometry, transport coefficients, source position and directivity, timing parameters and visualization settings are stored in `val.toml` and can be edited in the application UI.
 
-В текущей версии используется метод Монте-Карло для переноса энергии. Каждый пакет проходит путь через воздух и материальные области, накапливает время распространения и может терять энергию или менять направление. Вклад пакетов записывается в пространственно-временную гистограмму вокселей с отдельным каналом для каждого источника/частоты. Размещённый за тестовым объёмом поглощающий виртуальный приёмник регистрирует энергию пересекающих его пакетов и завершает их путь. Отдельный офлайн-анализатор обрабатывает загруженную аудиозапись по частотам и рассчитывает приближённый сигнал на выходе приёмника.
+The current version uses a Monte Carlo energy-transport method. Each packet travels through air and material regions, accumulates propagation time and may lose energy or change direction. Packet contributions are written to a space-time voxel histogram with a separate channel per source/frequency. An absorbing virtual receiver placed behind the test volume records the energy of packets crossing it and terminates them. A separate offline analyzer processes a loaded audio recording per frequency band and computes an approximate signal at the receiver output.
 
-Это **модель переноса энергии, а не когерентная модель акустических волн**. Фаза давления, дифракция и интерференция пока не рассчитываются. Перед количественной интерпретацией результатов ознакомьтесь с разделом [Модель и текущие ограничения](#current-model-and-limitations).
+This is an **energy-transport model, not a coherent acoustic wave model**. Pressure phase, diffraction and interference are not computed yet. Read [Model and current limitations](#current-model-and-limitations) before interpreting results quantitatively.
+
+Project repository: <https://github.com/KilofSweet/NonWolenMaterialSoundEngine>
 
 <a id="built-with"></a>
-### Используемые технологии
+### Built with
 
-- [Rust](https://www.rust-lang.org/) — приложение и вычислительная логика.
-- [wgpu](https://wgpu.rs/) и [WGSL](https://www.w3.org/TR/WGSL/) — GPU-вычисления и рендеринг.
-- [winit](https://github.com/rust-windowing/winit) — окно приложения и обработка ввода.
-- [egui](https://github.com/emilk/egui) — интерфейс редактирования конфигурации.
-- [Serde](https://serde.rs/) и [TOML](https://toml.io/) — сериализация настроек.
-- [glam](https://github.com/bitshifter/glam) — векторная математика и вычисления камеры.
+- [Rust](https://www.rust-lang.org/) — application and computation logic.
+- [wgpu](https://wgpu.rs/) and [WGSL](https://www.w3.org/TR/WGSL/) — GPU compute and rendering.
+- [winit](https://github.com/rust-windowing/winit) — application window and input.
+- [egui](https://github.com/emilk/egui) — configuration editing UI.
+- [Serde](https://serde.rs/) and [TOML](https://toml.io/) — settings serialization.
+- [glam](https://github.com/bitshifter/glam) — vector math and camera computation.
 
 <a id="architecture"></a>
-### Архитектура
+### Architecture
 
 ```text
 VAL/
-├── Cargo.toml                       # состав Cargo workspace
-├── val.toml                         # активная сцена, источники, материалы и настройки
+├── Cargo.toml                       # Cargo workspace members
+├── val.toml                         # active scene, sources, materials and settings
+├── configs/                         # presets (TOML)
 ├── examples/
-│   └── serial-two-layer.toml        # пример двух слоёв войлока
+│   └── serial-two-layer.toml        # example with two felt layers
 └── crates/
-    ├── val-core/                    # конфигурация, акустические формулы и RNG
-    ├── val-felt/                    # воксельные среды и законы структуры материала
-    ├── val-view/                    # приложение, egui, wgpu и WGSL-шейдеры
-    └── val-ray/                     # исключённый из workspace старый 2D-эксперимент
+    ├── val-core/                    # configuration, acoustic formulas and RNG
+    ├── val-felt/                    # voxel media and material structure laws
+    ├── val-view/                    # application, egui, wgpu and WGSL shaders
+    └── val-ray/                     # legacy 2D experiment excluded from the workspace
 ```
 
-Активный Cargo workspace включает `val-core`, `val-felt` и `val-view`. `val-ray` сохранён как исторический эксперимент по двумерному трассированию волокон. Он использует типы из предыдущей версии прототипа и намеренно исключён из активного workspace; сборка этой библиотеки не поддерживается.
+The active Cargo workspace contains `val-core`, `val-felt` and `val-view`. `val-ray` is kept as a historical experiment in two-dimensional fibre tracing. It uses types from an earlier prototype and is intentionally excluded from the active workspace; building this library is not supported.
 
-Основной поток данных:
+Main data flow:
 
-1. `val-core` загружает и проверяет конфигурацию.
-2. `val-felt` генерирует независимые объёмы материалов и объединяет их в общий мир с явной воздушной средой за пределами материальных областей.
-3. `val-view` загружает среду на GPU и запускает отдельный расчёт переноса для каждого источника. Все источники записывают результаты в общую временную гистограмму энергии.
-4. Отдельный compute-проход выбирает значения истории для текущего момента воспроизведения. Полноэкранный объёмный рендерер визуализирует энергию в воздухе и войлоке; поверх сцены отрисовывается интерфейс egui.
+1. `val-core` loads and validates the configuration.
+2. `val-felt` generates independent material volumes and merges them into one world with an explicit air medium outside the material regions.
+3. `val-view` uploads the medium to the GPU and runs a separate transport computation for each source. All sources write into one shared time-energy histogram.
+4. A separate compute pass selects the history values for the current playback time. A fullscreen volumetric renderer visualizes energy in air and felt; the egui interface is drawn on top.
 
-Перенос энергии рассчитывается один раз при запуске или после нажатия **Применить и пересчитать**. Воспроизведение не запускает симуляцию повторно. В режиме паузы цикл событий ожидает ввода или запроса перерисовки от интерфейса. Перемещение камеры использует последнюю рассчитанную текстуру энергии.
+Energy transport is computed once at startup or after pressing **Apply & rebuild**. Playback does not re-run the simulation. While paused, the event loop waits for input or a repaint request from the UI. Camera movement uses the most recently computed energy texture.
 
 <a id="current-model-and-limitations"></a>
-### Модель и текущие ограничения
+### Model and current limitations
 
-При интерпретации параметров и визуализации важно учитывать следующее:
+Keep the following in mind when interpreting parameters and visualization:
 
-- **Перенос энергии методом Монте-Карло.** Пакеты переносят вес энергии и время распространения. Когерентного поля нет, поэтому VAL пока не моделирует интерференцию, дифракцию, стоячие волны и временную форму акустического давления.
-- **Пути в воздухе и материале.** Воздух явно разбивается на сегменты и учитывается в той же гистограмме, что и войлок. Переходы через границы областей обрабатываются отдельно: пакет не может перескочить тонкий блок или попасть в следующий блок, не пройдя предыдущий. Виртуальный приёмник — поглощающая круглая апертура в воздухе; попавший в неё пакет регистрируется и не продолжает путь.
-- **Поглощение и рассеяние.** `sigma_a_m_inv` уменьшает энергию пакета на сегменте внутри материала. `sigma_s_m_inv` задаёт вероятность события рассеяния, а `anisotropy_g` влияет на распределение новых направлений. Частотные показатели `absorption_frequency_exponent`, `scattering_frequency_exponent` и `air_absorption_frequency_exponent` масштабируют соответствующие коэффициенты относительно 1 кГц; это настраиваемые степенные аппроксимации, а не измеренные спектральные кривые.
-- **Границы сред.** Отражение и преломление рассчитываются приближённой моделью акустического импеданса для жидкостеподобных сред. Это не полноценная модель пороупругого или волокнистого материала.
-- **Плотность и пористость.** `effective_density_kg_m3` участвует в приближённом расчёте импеданса на границе воздух/материал. `density_kg_m3` (объёмная плотность) и `porosity` пока являются метаданными и самостоятельно не влияют на перенос пакетов.
-- **Частота.** Каждый источник имеет собственный канал истории энергии и собственный результат приёмника. `frequency_hz` задаёт частоту расчёта, от которой зависят поглощение воздуха и материала через степенные коэффициенты. Отображаемый цветовой тон также следует выбранному источнику.
-- **Радиус и амплитуда источника.** `radius_mm` задаёт размер видимого маркера и зазор при проверке размещения; пакеты запускаются из заданного центра источника. `amplitude` — относительный вес энергии пакетов, а не акустическая мощность в ваттах.
-- **Законы структуры материала.** Градиентный закон изменяет локальное затухание и скорость звука относительно центра конкретной области материала. Закон неоднородностей добавляет детерминированную пространственную вариацию с учётом seed области.
-- **Загруженная аудиозапись.** Импортёр принимает MP3 и PCM/float WAV, приводит каналы к моно и сохраняет исходную частоту дискретизации. Действие «Пропустить через материал → приёмник» выполняет CPU FFT-анализ прямого пути источник—приёмник: учитывает длину пути, частотно-зависимое поглощение/рассеяние как потери и приближённую передачу на границах, затем формирует задержанный восстановленный WAV и таблицу спектральной мощности. Это не запуск GPU Monte-Carlo по каждому аудиоотсчёту: офлайн-проход не моделирует дифракцию, интерференцию и статистические многолучевые траектории.
-- **Рендеринг.** Текущая визуализация использует полноэкранное объёмное ray marching. Геометрия не отрисовывается как набор инстансированных кубов/вокселей. Процедурные настройки текстуры материала (войлок, ткань, гладкая поверхность или случайные волокна) влияют на видимую структуру объёма, но не заменяют физическую модель волокнистой пористой среды.
-- **Число областей.** Буферы границ материалов ограничены фактическими лимитами storage buffer выбранного GPU. Конфигурация не задаёт произвольный фиксированный предел количества областей.
+- **Monte Carlo energy transport.** Packets carry an energy weight and propagation time. There is no coherent field, so VAL does not yet model interference, diffraction, standing waves or the temporal shape of acoustic pressure.
+- **Paths in air and material.** Air is explicitly segmented and accumulated in the same histogram as felt. Region-boundary crossings are handled separately: a packet cannot jump over a thin block or enter the next block without crossing the previous one. The virtual receiver is an absorbing circular aperture in air; a packet that hits it is recorded and stops.
+- **Absorption and scattering.** `sigma_a_m_inv` reduces packet energy on segments inside a material. `sigma_s_m_inv` sets the probability of a scattering event and `anisotropy_g` shapes the distribution of new directions. The frequency exponents `absorption_frequency_exponent`, `scattering_frequency_exponent` and `air_absorption_frequency_exponent` scale the corresponding coefficients relative to 1 kHz; they are tunable power-law approximations, not measured spectral curves.
+- **Medium boundaries.** Reflection and refraction use an approximate acoustic-impedance model for fluid-like media. It is not a full poroelastic or fibrous material model.
+- **Density and porosity.** `effective_density_kg_m3` takes part in the approximate impedance calculation at the air/material boundary. `density_kg_m3` (bulk density) and `porosity` are currently metadata and do not affect packet transport on their own.
+- **Frequency.** Each source has its own energy-history channel and its own receiver result. `frequency_hz` sets the computation frequency on which air and material absorption depend through the power-law coefficients. The displayed hue also follows the selected source.
+- **Source radius and amplitude.** `radius_mm` sets the size of the visible marker and the clearance used in placement checks; packets are launched from the source centre. `amplitude` is a relative packet energy weight, not acoustic power in watts.
+- **Material structure laws.** The gradient law changes local attenuation and sound speed relative to the centre of a given material region. The clump law adds a deterministic spatial variation based on the region seed.
+- **Loaded audio recording.** The importer accepts MP3 and PCM/float WAV, downmixes channels to mono and keeps the original sample rate. The "Propagate recording through material → listener" action runs a CPU FFT analysis of the direct source→receiver path: it accounts for path length, frequency-dependent absorption/scattering as losses and approximate boundary transmission, then produces a delayed reconstructed WAV and a spectral-power table. It does not run the GPU Monte Carlo per audio sample: the offline pass does not model diffraction, interference or statistical multipath.
+- **Rendering.** Visualization uses fullscreen volumetric ray marching. Geometry is not drawn as instanced cubes/voxels. The procedural material texture settings (felt, woven, smooth or random fibres) affect the visible structure of the volume but do not replace a physical model of a fibrous porous medium.
+- **Number of regions.** Material boundary buffers are limited by the actual storage-buffer limits of the selected GPU. The configuration imposes no arbitrary fixed cap on the number of regions.
 
-Пресеты и коэффициенты материалов являются экспериментальными значениями, а не проверенной базой измерений. Для количественного исследования замените их данными измерений.
+Presets and material coefficients are experimental values, not a verified measurement database. Replace them with measured data for quantitative work.
 
-<p align="right">(<a href="#readme-top">Наверх</a>)</p>
+<p align="right">(<a href="#readme-top">Back to top</a>)</p>
 
 ---
 
 <a id="getting-started"></a>
-## Начало работы
+## Getting started
 
 <a id="prerequisites"></a>
-### Требования
+### Prerequisites
 
-- Актуальная стабильная версия Rust и Cargo. Установить можно через [rustup.rs](https://rustup.rs/).
-- GPU и драйвер с поддержкой `wgpu`, compute-шейдеров и трёхмерных текстур.
-- Оконная среда, поддерживаемая `winit`.
+- A current stable Rust and Cargo. Install via [rustup.rs](https://rustup.rs/).
+- A GPU and driver supporting `wgpu`, compute shaders and 3D textures.
+- A windowing environment supported by `winit`.
 
-VAL использует версии зависимостей, указанные в манифестах crates. В Linux должны быть установлены системные библиотеки для выбранного backend `winit`, а также настроен рабочий Vulkan- или OpenGL-драйвер. Лимиты 3D-текстур, storage buffer и compute workgroups считываются у выбранного GPU при запуске.
+VAL uses the dependency versions listed in the crate manifests. On Linux, the system libraries for the chosen `winit` backend must be installed and a working Vulkan or OpenGL driver configured. 3D-texture, storage-buffer and compute-workgroup limits are read from the selected GPU at startup.
 
 <a id="installation"></a>
-### Установка и запуск
+### Installation and running
 
-1. Клонируйте репозиторий:
+1. Clone the repository:
 
    ```sh
-   git clone https://github.com/<owner>/<repository>.git VAL
+   git clone https://github.com/KilofSweet/NonWolenMaterialSoundEngine.git VAL
    cd VAL
    ```
 
-   Вместо `<owner>/<repository>` укажите адрес своего репозитория или форка.
+2. Review `val.toml`.
 
-2. Проверьте конфигурацию `val.toml`.
-
-3. Соберите и запустите настольное приложение:
+3. Build and run the desktop application:
 
    ```sh
    cargo run --release -p val-view
    ```
 
-4. Запустите тесты активного workspace:
+4. Run the tests of the active workspace:
 
    ```sh
    cargo test --workspace
    ```
 
-При первой сборке Cargo разрешит зависимости и создаст `Cargo.lock`. API-ключи и внешние сервисы не требуются.
+On the first build Cargo resolves dependencies and creates `Cargo.lock`. No API keys or external services are required.
 
-<p align="right">(<a href="#readme-top">Наверх</a>)</p>
+<p align="right">(<a href="#readme-top">Back to top</a>)</p>
 
 ---
 
 <a id="usage"></a>
-## Использование
+## Usage
 
 <a id="runtime-editor"></a>
-### Редактор конфигурации
+### Runtime editor
 
-Левая панель VAL редактирует черновую конфигурацию. Доступны следующие группы:
+The **Properties** panel (right) edits the draft configuration; emitters and materials are selected in the **Scene** list on the left. The Properties panel can be freely resized and collapsed with the ▶ button. The interface language (English / Русский) is switched in the top bar and remembered in `val-lang.txt`. The viewport has two modes: **Packet paths** and **Wave field**.
 
-| Раздел | Параметры |
+| Section | Settings |
 |---|---|
-| Наложения сцены | Отображение границ мира и материалов; режим отладки с траекториями пакетов. |
-| Воспроизведение | Пауза/запуск, сброс, позиция на временной шкале, скорость воспроизведения и отображаемая частота. |
-| Источники звука | Добавление, удаление и выбор источников; имя, положение, радиус, частота, амплитуда, направление и угол конуса. Импорт MP3/WAV, просмотр формы/спектра, построение набора частотных источников. |
-| Материалы войлока | Добавление, удаление и выбор областей; AABB-границы, поглощение, рассеяние, анизотропия, скорость звука, плотности, пористость, частотные показатели, seed, градиент/неоднородности, цвет, прозрачность и тип/масштаб/контраст волокон. |
-| Виртуальный приёмник | Положение, нормаль и радиус поглощающей апертуры; отдельный отчёт по каждому источнику/частоте и экспорт CSV. |
-| Анализ аудио | Офлайн-обработка декодированной записи до приёмника; графики входной/принятой/потерянной мощности, экспорт спектра CSV и восстановленного WAV. |
-| Мир и воздух | Размеры мира, размер вокселя, скорость звука, плотность, поглощение и частотный показатель поглощения воздуха, seed мира. |
-| Камера | Точка наведения, yaw, pitch, пределы приближения и скорость перемещения. |
-| Перенос и время | Число пакетов на источник, максимум сегментов пути, длина шага, скорость временной шкалы и разрешение временной гистограммы. |
-| Визуализация | Толщина оболочки, усиление энергии в воздухе и материале, свечение источника, затухание изображения, пределы прозрачности и цвет высокой энергии. |
-| Рендеринг | Масштаб внутреннего разрешения, размеры render target, ограничение FPS и пауза при потере фокуса. |
+| Viewport overlays | World/material boundaries; packet-path debug mode. |
+| Playback (timeline) | Pause/play, reset, timeline position, playback speed and displayed frequency. |
+| Sound emitters | Add, remove and select sources; name, position, radius, frequency, amplitude, direction and cone angle. MP3/WAV import, waveform/spectrum view, building a set of frequency sources. |
+| Felt materials | Add, remove and select regions; AABB bounds, absorption, scattering, anisotropy, sound speed, densities, porosity, frequency exponents, seed, gradient/clump laws, colour, opacity and fibre type/scale/contrast. |
+| World listener | Position, normal and radius of the absorbing aperture; per-source/frequency report and CSV export. |
+| Audio analysis | Offline processing of the decoded recording up to the receiver; input/received/lost power plots, spectrum CSV and reconstructed WAV export. |
+| World and air | World size, voxel size, sound speed, density, absorption and absorption frequency exponent of air, world seed. |
+| Camera | Look-at target, yaw, pitch, zoom limits and movement speed. |
+| Transport and time | Packets per source, maximum path segments, step length, timeline rate and time-histogram resolution. |
+| Visualization | Shell thickness, energy gain in air and material, source glow, image fade, opacity limits and high-energy colour. |
+| Rendering | Internal resolution scale, render-target size, FPS cap and pause on focus loss. |
 
-**Наложения сцены:**
+Numeric fields are clamped to the ranges accepted by validation (for example, positions stay inside the world, material bounds keep min below max and snap to the voxel grid, step length cannot exceed the voxel size).
 
-- **Показывать границы мира/материалов** независимо включает или выключает каркас мира и каркасы AABB всех материальных областей. Это только визуальное наложение: геометрия симуляции не меняется.
-- **Режим отладки: показывать траектории** отображает сегменты реальных траекторий пакетов, записанные compute-шейдером при расчёте. Для каждого источника сохраняется равномерно распределённая по индексам выборка до 64 траекторий и до 128 сегментов каждой траектории (фактическое число может быть уменьшено лимитами GPU или параметром `max_steps`). Все пакеты по-прежнему участвуют в расчёте гистограммы энергии; ограничивается только диагностическая выборка для отрисовки. Цвет траектории зависит от индекса источника, яркость — от оставшейся энергии пакета. Это просмотр полного записанного пути, а не анимированный указатель текущей позиции пакета.
+**Scene overlays:**
 
-**Применить и пересчитать** проверяет черновик, заново создаёт поле материалов и GPU-ресурсы, затем рассчитывает историю пакетов для каждого источника. Временная шкала сбрасывается. Сейчас расчёт выполняется синхронно в цикле приложения, поэтому при большой сцене окно может временно перестать отвечать.
+- **Show world/material boundaries** independently toggles the world wireframe and the AABB wireframes of all material regions. It is a visual overlay only: simulation geometry does not change.
+- **Packet paths** shows segments of the real packet trajectories recorded by the compute shader during the solve. For each source an index-uniform sample of up to 64 trajectories and up to 128 segments per trajectory is stored (the actual number may be reduced by GPU limits or `max_steps`). All packets still contribute to the energy histogram; only the diagnostic sample for drawing is limited. Line colour depends on the source index, brightness on the packet's remaining energy. This shows the full recorded path, not an animated current-position marker.
 
-**Сохранить val.toml** проверяет и записывает черновик в `val.toml`, но не применяет его к текущей симуляции. Чтобы использовать сохранённые изменения в текущем сеансе, отдельно нажмите **Применить и пересчитать**.
+**Apply & rebuild** validates the draft, recreates the material field and GPU resources, then computes the packet history for each source. The timeline is reset. The computation currently runs synchronously in the application loop, so a large scene may make the window temporarily unresponsive.
 
-Позиция воспроизведения, состояние паузы, скорость воспроизведения и выбранная частота являются временными настройками сеанса и не сохраняются в `val.toml`. После пересчёта начальная отображаемая частота выбирается по активному источнику, но рассчитанные истории всех источников уже находятся в общей гистограмме.
+**Save val.toml** validates and writes the draft to `val.toml` but does not apply it to the running simulation. To use the saved changes in the current session, also press **Apply & rebuild**.
 
-| Параметр сеанса | Начальное значение / диапазон | Поведение |
+Playback position, pause state, playback speed and the selected frequency are temporary session settings and are not saved to `val.toml`. After a rebuild the initial displayed frequency follows the active source, but the computed histories of all sources are already in the shared histogram.
+
+| Session parameter | Initial value / range | Behaviour |
 |---|---|---|
-| `time_us` | `0.0` мкс / `0..=(energy_time_bin_us × energy_time_bins)` | Текущая позиция воспроизведения в записанной истории. Останавливается в конце доступного диапазона. |
-| `speed` | `1.0×` / `0.05×..=16×` | Умножает `timeline_rate_us_per_second` при продвижении отображаемого времени. |
-| `paused` | `false` | При запуске воспроизводит историю; автоматически ставит её на паузу по достижении конца. |
-| `frequency_hz` | Частота выбранного источника / `1..=200000` Гц | Влияет на цветовой тон визуализации. Не запускает расчёт повторно и не фильтрует историю по частоте. |
+| `time_us` | `0.0` µs / `0..=(energy_time_bin_us × energy_time_bins)` | Current playback position in the recorded history. Stops at the end of the available range. |
+| `speed` | `1.0×` / `0.05×..=16×` | Multiplies `timeline_rate_us_per_second` when advancing displayed time. |
+| `paused` | `false` | Plays the history on start; pauses automatically at its end. |
+| `frequency_hz` | Frequency of the selected source / `1..=200000` Hz | Affects the visualization hue. Does not re-run the computation or filter the history by frequency. |
 
-При ошибке проверки интерфейс показывает сообщение о конфигурации или размещении и предлагает геометрическую коррекцию, если её можно вычислить. Материальные области должны совпадать с воксельной сеткой и не пересекаться. Источники должны помещаться внутри мира и иметь зазор до материальных областей.
+On a validation error the interface shows a configuration or placement message and suggests a geometric correction when one can be computed. Material regions must match the voxel grid and must not overlap. Sources must fit inside the world and keep a clearance from material regions.
 
 <a id="configuration"></a>
-### Конфигурация
+### Configuration
 
-`val.toml` — основной файл конфигурации. Если явно не указано иное, длины задаются в миллиметрах. Границы материала задают полуоткрытый параллелепипед: минимальная грань включается, максимальная не включается.
+`val.toml` is the main configuration file. Unless stated otherwise, lengths are in millimetres. Material bounds define a half-open box: the minimum face is included, the maximum face is not.
 
-Несколько источников задаются повторяющимися таблицами `[[emitters]]`, несколько областей войлока — повторяющимися таблицами `[[materials]]`. Пример:
+Several sources are given as repeated `[[emitters]]` tables and several felt regions as repeated `[[materials]]` tables. Example:
 
 ```toml
 [[emitters]]
@@ -229,200 +234,198 @@ clump_scale_per_m = 150.0
 clump_strength = 0.8
 ```
 
-Значения по умолчанию и полный набор полей также приведены в `val.toml`. Пример двух последовательных слоёв находится в `examples/serial-two-layer.toml`: второй слой размещён за первым по положительному направлению X относительно основного источника.
+Default values and the full set of fields are also given in `val.toml`. An example of two consecutive layers is in `examples/serial-two-layer.toml`: the second layer sits behind the first along positive X relative to the main source.
 
-#### Полный справочник параметров
+#### Full parameter reference
 
-Ниже перечислены все сериализуемые свойства. Значения по умолчанию используются, если параметр отсутствует в TOML. Редактор изменяет черновик: для применения параметров симуляции нажмите **Применить и пересчитать**, для сохранения — **Сохранить val.toml**.
+All serializable properties are listed below. Defaults are used when a parameter is absent from the TOML. The editor changes a draft: press **Apply & rebuild** to apply simulation parameters and **Save val.toml** to save.
 
-##### Структура верхнего уровня
+##### Top-level structure
 
-| Ключ TOML | Тип | Назначение |
+| TOML key | Type | Purpose |
 |---|---|---|
-| `[world]` | таблица | Сетка мира и свойства окружающего воздуха. |
-| `[[emitters]]` | массив таблиц | Независимый источник звука для каждой записи; все источники рассчитываются при пересчёте. |
-| `[simulation]` | таблица | Общие параметры переноса пакетов и временной истории. |
-| `[render]` | таблица | Внутреннее разрешение рендеринга и частота обновления кадров. |
-| `[camera]` | таблица | Начальное положение камеры, пределы приближения и скорость навигации. |
-| `[visualization]` | таблица | Отображение предварительно рассчитанной истории энергии. |
-| `[[materials]]` | массив таблиц | Непересекающиеся AABB-области войлока и параметры материала/внешнего вида. |
+| `[world]` | table | World grid and ambient air properties. |
+| `[[emitters]]` | array of tables | One independent sound source per entry; all sources are computed on rebuild. |
+| `[listener]` | table | Absorbing virtual receiver. |
+| `[simulation]` | table | Common packet-transport and time-history parameters. |
+| `[render]` | table | Internal rendering resolution and frame rate. |
+| `[camera]` | table | Initial camera position, zoom limits and navigation speed. |
+| `[visualization]` | table | Display of the precomputed energy history. |
+| `[[materials]]` | array of tables | Non-overlapping AABB felt regions and material/appearance parameters. |
 
 ##### `[world]`
 
-| Параметр | Тип / значение по умолчанию | Единицы и поведение |
+| Parameter | Type / default | Units and behaviour |
 |---|---|---|
-| `dimensions_mm` | `[128.0, 96.0, 96.0]` | Ширина, высота и глубина мира по X/Y/Z. Нижний угол находится в `[0, 0, 0]`. Каждая размерность должна быть конечной, положительной, помещаться в диапазон координат `u32` и быть целым кратным `voxel_size_mm`. |
-| `voxel_size_mm` | `1.0` | Размер ребра кубического вокселя. Определяет пространственное разрешение и расход памяти; значение должно быть конечным и больше нуля. Размеры мира и границы материалов должны совпадать с этой сеткой. |
-| `air_speed_mps` | `343.0` | Скорость звука в воздухе. Используется для времени распространения пакетов и преломления на границах; должна быть конечной и положительной. |
-| `air_density_kg_m3` | `1.204` | Плотность воздуха для приближённого расчёта импеданса на границе воздух/материал; допустимый диапазон `0.1..=10.0` кг/м³. |
-| `air_absorption_m_inv` | `0.0` | Коэффициент затухания энергии при распространении в воздухе, м⁻¹, диапазон `0..=100`. Большие значения сильнее уменьшают энергию пакетов по мере распространения. |
-| `air_absorption_frequency_exponent` | `0.5` | Степенной показатель частотного масштабирования поглощения воздуха относительно 1 кГц, диапазон `-2..=4`. |
-| `seed` | `7` | Seed мира. Используется для получения детерминированных seed материалов, у которых не задан собственный `seed`, а также участвует в вычислении seed переноса каждого источника. |
+| `dimensions_mm` | `[128.0, 96.0, 96.0]` | World width, height and depth along X/Y/Z. The lower corner is at `[0, 0, 0]`. Each dimension must be finite, positive, fit the `u32` coordinate range and be an integer multiple of `voxel_size_mm`. |
+| `voxel_size_mm` | `1.0` | Edge of a cubic voxel. Sets spatial resolution and memory use; must be finite and greater than zero. World sizes and material bounds must match this grid. |
+| `air_speed_mps` | `343.0` | Speed of sound in air. Used for packet propagation time and boundary refraction; must be finite and positive. |
+| `air_density_kg_m3` | `1.204` | Air density for the approximate air/material impedance; allowed range `0.1..=10.0` kg/m³. |
+| `air_absorption_m_inv` | `0.0` | Energy attenuation coefficient in air, m⁻¹, range `0..=100`. Larger values reduce packet energy more as it propagates. |
+| `air_absorption_frequency_exponent` | `0.5` | Power-law exponent of air absorption scaling relative to 1 kHz, range `-2..=4`. |
+| `seed` | `7` | World seed. Used to derive deterministic seeds for materials without their own `seed`, and takes part in each source's transport seed. |
 
 ##### `[[emitters]]`
 
-Повторяйте эту таблицу для каждого источника. Имена должны быть уникальными без учёта регистра.
+Repeat this table for each source. Names must be unique (case-insensitive).
 
-| Параметр | Тип / значение по умолчанию | Единицы и поведение |
+| Parameter | Type / default | Units and behaviour |
 |---|---|---|
-| `name` | строка / `emitter-1` | Уникальное непустое имя для списка и редактора. Уникальность проверяется без учёта регистра. |
-| `position_mm` | `[18.0, 48.0, 48.0]` | Центр источника в миллиметрах. Все координаты должны быть конечными; источник должен помещаться в мире с учётом радиуса и зазора в половину вокселя. |
-| `radius_mm` | `3.2` | Конечный положительный радиус видимого маркера и зазор при проверке размещения. Должен помещаться в мире, а до AABB материалов должен оставаться зазор не менее одного вокселя. Сейчас пакеты запускаются из центра источника; это не калиброванная распределённая апертура излучателя. |
-| `frequency_hz` | `20000.0` | Частота источника в герцах, диапазон `1..=200000`. Определяет частотный канал энергии и приёмника; также масштабирует поглощение воздуха/материала и цветовой тон визуализации. |
-| `amplitude` | `1.0` | Относительный вес энергии пакетов, диапазон `0..=100`. Значение не является акустической мощностью в ваттах или калиброванным уровнем звукового давления. Амплитуда хотя бы одного источника должна быть положительной. |
-| `direction` | `[1.0, 0.0, 0.0]` | Конечный ненулевой вектор оси излучения. Перед выборкой направления внутри конуса решатель нормализует его. |
-| `cone_half_angle_degrees` | `25.0` | Полуугол конуса излучения в градусах, диапазон `1..=180`. Значение `180` соответствует ненаправленному источнику; меньший угол концентрирует пакеты вокруг `direction`. |
+| `name` | string / `emitter-1` | Unique non-empty name for the list and editor. |
+| `position_mm` | `[18.0, 48.0, 48.0]` | Source centre in millimetres. All coordinates must be finite; the source must fit in the world including its radius and a half-voxel clearance. |
+| `radius_mm` | `3.2` | Finite positive radius of the visible marker and placement clearance. Must fit in the world and keep at least one voxel of clearance to material AABBs. Packets are currently launched from the source centre; this is not a calibrated distributed emitter aperture. |
+| `frequency_hz` | `20000.0` | Source frequency in hertz, range `1..=200000`. Defines the energy and receiver frequency channel; also scales air/material absorption and the visualization hue. |
+| `amplitude` | `1.0` | Relative packet energy weight, range `0..=100`. Not acoustic power in watts or a calibrated sound pressure level. At least one source must have a positive amplitude. |
+| `direction` | `[1.0, 0.0, 0.0]` | Finite non-zero emission-axis vector. The solver normalizes it before sampling directions inside the cone. |
+| `cone_half_angle_degrees` | `25.0` | Emission cone half-angle in degrees, range `1..=180`. `180` is an omnidirectional source; a smaller angle concentrates packets around `direction`. |
 
-Для каждого источника выполняется отдельный детерминированный GPU-dispatch; все источники вносят вклад в общую гистограмму энергии, но занимают отдельные частотные каналы. Выбор источника выбирает его канал визуализации и соответствующий результат приёмника.
+Each source gets a separate deterministic GPU dispatch; all sources contribute to the shared energy histogram but occupy separate frequency channels. Selecting a source selects its visualization channel and the matching receiver result.
 
 ##### `[listener]`
 
-| Параметр | Тип / значение по умолчанию | Единицы и поведение |
+| Parameter | Type / default | Units and behaviour |
 |---|---|---|
-| `position_mm` | `[120.0, 48.0, 48.0]` | Центр поглощающей круглой апертуры в миллиметрах. Приёмник должен находиться внутри мира и вне всех материальных областей, обычно в воздушном зазоре после тестового объёма. |
-| `normal` | `[-1.0, 0.0, 0.0]` | Ненулевая нормаль плоскости, направленная от приёмника обратно к источнику. Должна быть ориентирована в сторону каждого источника. |
-| `radius_mm` | `12.0` | Конечный положительный радиус круглой апертуры в миллиметрах. Пакет учитывается, если пересекает плоскость внутри этого круга. |
+| `position_mm` | `[120.0, 48.0, 48.0]` | Centre of the absorbing circular aperture in millimetres. The receiver must be inside the world and outside all material regions, usually in the air gap behind the test volume. |
+| `normal` | `[-1.0, 0.0, 0.0]` | Non-zero plane normal pointing from the receiver back toward the source. Must face every source. |
+| `radius_mm` | `12.0` | Finite positive radius of the circular aperture in millimetres. A packet counts if it crosses the plane inside this circle. |
 
-При пересечении апертуры пакет регистрируется в канале своего источника/частоты и завершается. GPU-результат показывает принятую энергию, потерю и относительный процент передачи; это статистические относительные величины, не калиброванные ватты или dB SPL.
+When a packet crosses the aperture it is recorded in its source/frequency channel and terminated. The GPU result shows received energy, loss and relative transmission percentage; these are relative statistical quantities, not calibrated watts or dB SPL.
 
 ##### `[simulation]`
 
-| Параметр | Тип / значение по умолчанию | Единицы и поведение |
+| Parameter | Type / default | Units and behaviour |
 |---|---|---|
-| `ray_count` | `131072` | Положительное число энергетических пакетов Монте-Карло, запускаемых каждым источником при пересчёте. Общее количество пакетов равно `ray_count × число источников`. |
-| `max_steps` | `512` | Положительный максимум пространственных сегментов на траекторию одного пакета. Это ограничение длины/сложности пути решателя, а не число кадров или временных шагов анимации. |
-| `step_mm` | `0.75` | Номинальная длина сегмента переноса в миллиметрах. Должна быть конечной, положительной и не превышать размер ребра одного вокселя. |
-| `timeline_rate_us_per_second` | `60.0` | Количество моделируемых микросекунд за одну реальную секунду при скорости воспроизведения 1×. Должно быть конечным и положительным. Изменяет скорость просмотра, но не пересчитывает траектории пакетов. |
-| `energy_time_bin_us` | `20.0` | Ширина одного временного бина истории энергии в микросекундах. Должна быть конечной и положительной. Меньший бин даёт более высокое разрешение по времени и увеличивает расход памяти. |
-| `energy_time_bins` | `24` | Положительное количество временных бинов для каждого вокселя. Полная записанная длительность равна `energy_time_bin_us × energy_time_bins`; плоский индекс шейдера должен помещаться в диапазон `u32`. |
+| `ray_count` | `131072` | Positive number of Monte Carlo energy packets launched by each source on rebuild. Total packets = `ray_count × number of sources`. |
+| `max_steps` | `512` | Positive maximum number of spatial segments per packet trajectory. A limit on solver path length/complexity, not on frames or animation time steps. |
+| `step_mm` | `0.75` | Nominal transport segment length in millimetres. Must be finite, positive and not exceed one voxel edge. |
+| `timeline_rate_us_per_second` | `60.0` | Simulated microseconds per real second at 1× playback speed. Must be finite and positive. Changes viewing speed but does not recompute trajectories. |
+| `energy_time_bin_us` | `20.0` | Width of one energy-history time bin in microseconds. Must be finite and positive. A smaller bin gives finer time resolution and uses more memory. |
+| `energy_time_bins` | `24` | Positive number of time bins per voxel. Total recorded duration is `energy_time_bin_us × energy_time_bins`; the flat shader index must fit the `u32` range. |
 
-Память для истории энергии пропорциональна `число_вокселей × energy_time_bins × число_источников × 4 байта`. Если конфигурация превышает лимиты выбранного GPU, создание ресурсов будет отклонено. Уменьшите число вокселей, бинов или источников либо используйте устройство с более высокими лимитами.
+Energy-history memory is proportional to `voxel_count × energy_time_bins × number_of_sources × 4 bytes`. If the configuration exceeds the selected GPU's limits, resource creation is rejected. Reduce voxels, bins or sources, or use a device with higher limits.
 
 ##### `[[materials]]`
 
-Повторяйте эту таблицу для каждой области войлока. Имена должны быть уникальными, а AABB областей не должны пересекаться. Границы полуоткрытые: минимальные грани включены, максимальные исключены. Все значения задаются в миллиметрах и должны лежать на воксельной сетке мира.
+Repeat this table for each felt region. Names must be unique and region AABBs must not overlap. Bounds are half-open: minimum faces included, maximum faces excluded. All values are in millimetres and must lie on the world voxel grid.
 
-| Параметр | Тип / значение по умолчанию | Единицы и поведение |
+| Parameter | Type / default | Units and behaviour |
 |---|---|---|
-| `name` | строка / `warm-felt` | Уникальное непустое имя области, отображаемое в редакторе и сцене. Уникальность проверяется без учёта регистра. |
-| `bounds_min_mm` | `[64.0, 16.0, 16.0]` | Включаемый нижний угол AABB по X/Y/Z в миллиметрах. |
-| `bounds_max_mm` | `[112.0, 80.0, 80.0]` | Исключаемый верхний угол AABB по X/Y/Z в миллиметрах. Каждая максимальная координата должна быть больше соответствующей минимальной; значение по умолчанию оставляет воздушный зазор перед приёмником на X=120 мм. |
-| `sigma_a_m_inv` | `60.0` | Конечный коэффициент поглощения в м⁻¹, диапазон `0..=10000`. Уменьшает энергию пакета на сегментах пути внутри материала. |
-| `sigma_s_m_inv` | `8.0` | Конечный коэффициент рассеяния в м⁻¹, диапазон `0..=10000`. Определяет вероятность события рассеяния на сегменте внутри материала. |
-| `anisotropy_g` | `0.55` | Параметр анизотропии направления рассеяния, диапазон `-0.99..=0.99`. Положительные значения смещают распределение вперёд, отрицательные — назад. |
-| `sound_speed_mps` | `220.0` | Локальная скорость звука в м/с, диапазон `40..=343`. Влияет на время распространения и приближённый расчёт преломления на границах. |
-| `density_kg_m3` | `180.0` | Положительная конечная объёмная плотность в кг/м³. Пока хранится как метаданные материала и не используется решателем переноса. |
-| `effective_density_kg_m3` | `1.8` | Эффективная динамическая плотность в кг/м³, диапазон `0.1..=100`. Используется для приближённого расчёта акустического импеданса на границе воздух/материал; отличается от объёмной плотности. |
-| `porosity` | `0.82` | Доля пористости, диапазон `0..=1`. Сейчас является описательными метаданными и самостоятельно не изменяет перенос пакетов. |
-| `absorption_frequency_exponent` | `0.5` | Степенной показатель масштабирования поглощения относительно 1 кГц, диапазон `-2..=4`. |
-| `scattering_frequency_exponent` | `0.7` | Степенной показатель масштабирования рассеяния относительно 1 кГц, диапазон `-2..=4`. |
-| `visual_color` | `[0.95, 0.43, 0.12]` | Базовый цветовой оттенок RGB в линейном цветовом пространстве. Каждый канал находится в диапазоне `0..=1`. Также задаёт цвет свечения границы области в окне просмотра. |
-| `visual_opacity` | `0.012` | Базовая прозрачность объёма материала до добавления прозрачности, зависящей от энергии; диапазон `0..=1`. |
-| `texture_pattern` | `0` | Процедурный рисунок: `0` — нетканый войлок, `1` — тканый, `2` — гладкий, `3` — случайные волокна. |
-| `texture_scale_mm` | `0.9` | Видимый масштаб волокон в миллиметрах, диапазон `0.05..=50`. |
-| `texture_strength` | `0.72` | Контраст процедурного рисунка, диапазон `0..=1`. |
-| `texture_direction_degrees` | `0.0` | Ориентация волокон в плоскости XY, градусы, диапазон `-360..=360`. |
-| `seed` | `null` | Необязательный беззнаковый целочисленный seed области. Если он не задан (`None`/`null`), значение детерминированно выводится из `world.seed` и индекса материала в списке. Явный seed отвязывает структуру материала от этого производного значения. |
-| `gradient_axis` | `1` | Ось изменения градиентного закона: `0` = X, `1` = Y, `2` = Z. |
-| `gradient_strength` | `0.5` | Коэффициент градиента, м⁻¹, диапазон `0..=5`. Множитель нейтрален в центре локальной области и изменяет локальное поглощение, рассеяние и скорость звука вдоль `gradient_axis`; `0` отключает градиент. |
-| `clump_scale_per_m` | `150.0` | Конечный положительный пространственный масштаб шума в м⁻¹ для детерминированного закона неоднородностей. Большие значения дают более мелкую пространственную вариацию. |
-| `clump_strength` | `0.8` | Сила модуляции шумом неоднородностей, диапазон `0..=1`; `0` отключает этот закон. |
+| `name` | string / `warm-felt` | Unique non-empty region name shown in the editor and scene (case-insensitive uniqueness). |
+| `bounds_min_mm` | `[64.0, 16.0, 16.0]` | Included lower AABB corner along X/Y/Z in millimetres. |
+| `bounds_max_mm` | `[112.0, 80.0, 80.0]` | Excluded upper AABB corner along X/Y/Z in millimetres. Each maximum must exceed its minimum; the default leaves an air gap before the receiver at X=120 mm. |
+| `sigma_a_m_inv` | `60.0` | Finite absorption coefficient in m⁻¹, range `0..=10000`. Reduces packet energy on path segments inside the material. |
+| `sigma_s_m_inv` | `8.0` | Finite scattering coefficient in m⁻¹, range `0..=10000`. Sets the probability of a scattering event on a segment inside the material. |
+| `anisotropy_g` | `0.55` | Scattering-direction anisotropy, range `-0.99..=0.99`. Positive values bias the distribution forward, negative backward. |
+| `sound_speed_mps` | `220.0` | Local speed of sound in m/s, range `40..=343`. Affects propagation time and approximate boundary refraction. |
+| `density_kg_m3` | `180.0` | Positive finite bulk density in kg/m³. Currently stored as material metadata and not used by the transport solver. |
+| `effective_density_kg_m3` | `1.8` | Effective dynamic density in kg/m³, range `0.1..=100`. Used in the approximate acoustic impedance at the air/material boundary; differs from bulk density. |
+| `porosity` | `0.82` | Porosity fraction, range `0..=1`. Currently descriptive metadata and does not change packet transport on its own. |
+| `absorption_frequency_exponent` | `0.5` | Power-law exponent of absorption scaling relative to 1 kHz, range `-2..=4`. |
+| `scattering_frequency_exponent` | `0.7` | Power-law exponent of scattering scaling relative to 1 kHz, range `-2..=4`. |
+| `visual_color` | `[0.95, 0.43, 0.12]` | Base RGB tint in linear colour space, each channel `0..=1`. Also sets the region boundary glow colour in the viewport. |
+| `visual_opacity` | `0.012` | Base opacity of the material volume before energy-dependent opacity is added; range `0..=1`. |
+| `texture_pattern` | `0` | Procedural pattern: `0` non-woven felt, `1` woven, `2` smooth, `3` random fibres. |
+| `texture_scale_mm` | `0.9` | Visible fibre scale in millimetres, range `0.05..=50`. |
+| `texture_strength` | `0.72` | Procedural pattern contrast, range `0..=1`. |
+| `texture_direction_degrees` | `0.0` | Fibre orientation in the XY plane, degrees, range `-360..=360`. |
+| `seed` | `null` | Optional unsigned integer region seed. If unset (`None`/`null`) it is derived deterministically from `world.seed` and the material's index. An explicit seed decouples the material structure from this derived value. |
+| `gradient_axis` | `1` | Axis of the gradient law: `0` = X, `1` = Y, `2` = Z. |
+| `gradient_strength` | `0.5` | Gradient coefficient, range `0..=5`. The multiplier is neutral at the centre of the local region and changes local absorption, scattering and sound speed along `gradient_axis`; `0` disables the gradient. |
+| `clump_scale_per_m` | `150.0` | Finite positive spatial noise scale in m⁻¹ for the deterministic clump law. Larger values give finer spatial variation. |
+| `clump_strength` | `0.8` | Strength of clump-noise modulation, range `0..=1`; `0` disables the law. |
 
-Границы материалов отображаются светящимися каркасными параллелепипедами во время редактирования, в том числе для ещё не применённых изменений. У каждой области есть свечение рёбер и подпись; выбранная область выделяется ярче. Границы мира служат дополнительной пространственной рамкой. Визуализация черновых границ остаётся доступной и при ошибке проверки пересечений или выхода за пределы мира, чтобы можно было увидеть проблемную геометрию. Объёмная плотность и пористость пока являются метаданными; не интерпретируйте их как активные коэффициенты переноса.
+Material boundaries are shown as glowing wireframe boxes while editing, including for changes not yet applied. Each region has edge glow and a label; the selected region is brighter. World bounds act as an extra spatial frame. Draft-bounds visualization stays available even when overlap/out-of-world validation fails, so the problematic geometry can be seen. Bulk density and porosity are currently metadata; do not interpret them as active transport coefficients.
 
 ##### `[camera]`
 
-| Параметр | Тип / значение по умолчанию | Единицы и поведение |
+| Parameter | Type / default | Units and behaviour |
 |---|---|---|
-| `target_mm` | `[64.0, 48.0, 48.0]` | Начальная точка, на которую направлена орбитальная камера, в миллиметрах мировых координат. |
-| `yaw_radians` | `-0.55` | Начальный горизонтальный угол орбиты в радианах; значение должно быть конечным. |
-| `pitch_radians` | `0.35` | Начальный вертикальный угол орбиты в радианах. Камера ограничивает его диапазоном `-1.5..=1.5`. |
-| `distance_mm` | `240.0` | Начальное расстояние камеры от точки наведения в миллиметрах. Должно быть положительным и находиться между минимальным и максимальным расстоянием. |
-| `min_distance_mm` | `40.0` | Минимальное расстояние приближения в миллиметрах; должно быть положительным и не превышать `max_distance_mm`. |
-| `max_distance_mm` | `750.0` | Максимальное расстояние отдаления в миллиметрах; должно быть не меньше `min_distance_mm`. |
-| `movement_speed_mps` | `0.06` | Конечная положительная скорость перемещения точки наведения камеры в м/с при использовании клавиш навигации. |
+| `target_mm` | `[64.0, 48.0, 48.0]` | Initial point the orbit camera looks at, in millimetres of world coordinates. |
+| `yaw_radians` | `-0.55` | Initial horizontal orbit angle in radians; must be finite. |
+| `pitch_radians` | `0.35` | Initial vertical orbit angle in radians. The camera clamps it to `-1.5..=1.5`. |
+| `distance_mm` | `240.0` | Initial camera distance from the target in millimetres. Must be positive and between the minimum and maximum distance. |
+| `min_distance_mm` | `40.0` | Minimum zoom-in distance in millimetres; positive and not above `max_distance_mm`. |
+| `max_distance_mm` | `750.0` | Maximum zoom-out distance in millimetres; not below `min_distance_mm`. |
+| `movement_speed_mps` | `0.06` | Finite positive speed of camera-target movement in m/s with the navigation keys. |
 
-Положение камеры, точка наведения и навигация меняют только вид сцены, но не акустический расчёт. Изменения параметров камеры в панели вступают в силу после применения конфигурации.
+Camera position, target and navigation change only the view, not the acoustic computation. Camera changes made in the panel take effect after the configuration is applied.
 
 ##### `[visualization]`
 
-| Параметр | Тип / значение по умолчанию | Единицы и поведение |
+| Parameter | Type / default | Units and behaviour |
 |---|---|---|
-| `wave_shell_thickness_mm` | `2.5` | Положительная толщина оболочки визуализации фронта в миллиметрах. Не влияет на длину сегментов траекторий пакетов. |
-| `air_wave_gain` | `1200.0` | Неотрицательный коэффициент отображения нормализованной энергии пакетов в яркость воздуха. Это параметр отображения, а не физическое усиление симуляции. |
-| `source_glow_gain` | `1.0` | Неотрицательный множитель яркости свечения выбранного источника. Маркеры остальных источников остаются видимыми в редакторе. |
-| `felt_energy_gain` | `1200.0` | Неотрицательный коэффициент отображения энергии пакетов, отложенной в вокселях материала, в яркость и отклик материала. |
-| `felt_base_opacity_multiplier` | `1.0` | Неотрицательный множитель базовой прозрачности материала `visual_opacity`. |
-| `voxel_fade_ms` | `0.008` | Конечное положительное время экспоненциального визуального сохранения/затухания в миллисекундах. Влияет только на отображение энергии, но не на физическое время пребывания пакета или поглощение. |
-| `felt_energy_max_opacity` | `0.10` | Максимальная альфа-прозрачность вокселя войлока при максимальном нормализованном отклике энергии, диапазон `0..=1`. |
-| `air_wave_max_opacity` | `0.22` | Максимальная альфа-прозрачность отсчётов энергии в воздухе, диапазон `0..=1`. |
-| `energy_hot_color` | `[1.0, 0.88, 0.42]` | Линейный RGB-цвет, к которому приближается цвет вокселя войлока при высокой накопленной энергии. Каждый канал должен быть в `0..=1`. |
+| `wave_shell_thickness_mm` | `2.5` | Positive thickness of the front-visualization shell in millimetres. Does not affect packet segment length. |
+| `air_wave_gain` | `1200.0` | Non-negative factor mapping normalized packet energy to air brightness. A display parameter, not a physical simulation gain. |
+| `source_glow_gain` | `1.0` | Non-negative brightness multiplier for the selected source glow. Other source markers stay visible in the editor. |
+| `felt_energy_gain` | `1200.0` | Non-negative factor mapping packet energy deposited in material voxels to material brightness and response. |
+| `felt_base_opacity_multiplier` | `1.0` | Non-negative multiplier of the material base opacity `visual_opacity`. |
+| `voxel_fade_ms` | `0.008` | Finite positive time of exponential visual persistence/decay in milliseconds. Affects only energy display, not physical packet dwell time or absorption. |
+| `felt_energy_max_opacity` | `0.10` | Maximum alpha of a felt voxel at maximum normalized energy response, range `0..=1`. |
+| `air_wave_max_opacity` | `0.22` | Maximum alpha of energy samples in air, range `0..=1`. |
+| `energy_hot_color` | `[1.0, 0.88, 0.42]` | Linear RGB colour a felt voxel approaches at high accumulated energy. Each channel in `0..=1`. |
 
 ##### `[render]`
 
-| Параметр | Тип / значение по умолчанию | Единицы и поведение |
+| Parameter | Type / default | Units and behaviour |
 |---|---|---|
-| `resolution_scale` | `0.22` | Доля ширины/высоты окна, используемая для внутреннего объёмного рендеринга; диапазон `0.1..=1.0`. Меньшее значение снижает нагрузку ray marching, но уменьшает чёткость изображения. |
-| `max_width` | `420` | Положительная максимальная ширина внутренней render target в пикселях. Фактический размер также ограничивается `resolution_scale` и размером окна. |
-| `max_height` | `315` | Положительная максимальная высота внутренней render target в пикселях. Фактический размер также ограничивается `resolution_scale` и размером окна. |
-| `target_fps` | `60` | Целевая частота обновления кадров, диапазон `5..=60` FPS. Управляет частотой перерисовки, а не объёмом уже рассчитанной работы переноса. |
-| `pause_when_unfocused` | `true` | Ставит воспроизведение временной шкалы на паузу при потере фокуса окном приложения. Записанная история энергии при этом сохраняется. |
+| `resolution_scale` | `0.22` | Fraction of window width/height used for internal volumetric rendering; range `0.1..=1.0`. Lower values reduce ray-marching cost but soften the image. |
+| `max_width` | `420` | Positive maximum width of the internal render target in pixels. The actual size is also limited by `resolution_scale` and window size. |
+| `max_height` | `315` | Positive maximum height of the internal render target in pixels. The actual size is also limited by `resolution_scale` and window size. |
+| `target_fps` | `60` | Target frame rate, range `5..=60` FPS. Controls repaint frequency, not the amount of already computed transport work. |
+| `pause_when_unfocused` | `true` | Pauses timeline playback when the application window loses focus. The recorded energy history is kept. |
 
-#### Предпросмотр сцены и пересчёт
+#### Scene preview and rebuild
 
-Маркеры источников и каркасные AABB материалов в редакторе отображают **черновую** конфигурацию. Они проецируются с тем же соотношением сторон, что использует уменьшенный объёмный рендерер, и рисуются поверх увеличенной сцены. Поэтому они обновляются во время изменения положения и границ, до нажатия Apply. Выбранный источник подсвечивается янтарным цветом, остальные — голубым. Границы материалов используют настроенный цвет области, выбранная область выделяется ярче.
+Source markers and material AABB wireframes in the editor show the **draft** configuration. They are projected with the same aspect ratio as the reduced-resolution volumetric renderer and drawn over the upscaled scene, so they update while you change positions and bounds, before pressing Apply. The selected source is highlighted in amber, the others in cyan. Material bounds use the region's configured colour; the selected region is brighter.
 
-Эти два переключателя относятся к состоянию интерфейса и не записываются в `val.toml`: по умолчанию границы включены, а режим отладки выключен. Переключатель отображения границ скрывает или показывает каркасы мира и материальных AABB, не затрагивая саму симуляцию. Переключатель режима отладки включает GPU-линии сегментов сохранённых траекторий. Выборка записывается во время обычного расчёта переноса даже тогда, когда линии скрыты; переключатель управляет только их отрисовкой. Линии показывают реальные рассчитанные пути и могут проходить поверх визуализации материала: у сцены пока нет отдельного depth buffer для скрытия линий за объёмными объектами.
+The two overlay toggles are UI state and are not written to `val.toml`: boundaries are on by default and path debug is off. The boundary toggle hides or shows the world and material AABB wireframes without touching the simulation. Packet paths mode enables GPU line segments of the stored trajectories. The sample is recorded during the normal transport solve even while the lines are hidden; the toggle only controls drawing. Lines show the real computed paths and may pass over the material visualization: the scene has no separate depth buffer yet to hide lines behind volumetric objects.
 
-**Применить и пересчитать** проверяет черновик, заново строит поле материалов, пересоздаёт ресурсы GPU и рассчитывает историю пакетов для каждого источника. Контекст egui и состояние оконного ввода пересоздаются для нового рендерера, чтобы новая текстура шрифтов была загружена в новый набор текстур; память интерфейса копируется, сохраняя состояние панелей, прокрутку и состояния элементов. Временная шкала сбрасывается. Расчёт выполняется синхронно, поэтому большая сцена может временно блокировать окно.
+**Apply & rebuild** validates the draft, rebuilds the material field, recreates GPU resources and computes the packet history for each source. The egui context and window-input state are recreated for the new renderer so that the new font texture is uploaded into the new texture set; UI memory is copied over, preserving panel state, scroll position and widget state. The timeline is reset. The computation is synchronous, so a large scene may block the window temporarily.
 
-**Сохранить val.toml** проверяет и записывает черновик в `val.toml`, но не применяет его к текущей симуляции. Для использования изменений в текущем сеансе нажмите также **Применить и пересчитать**. При ошибке проверки выводится сообщение о размещении или конфигурации и, когда возможно, рекомендация по корректировке геометрии. Материальные области должны совпадать с воксельной сеткой и не пересекаться. Источники должны оставаться внутри мира и иметь зазор до материальных областей.
-
-Объём памяти для истории энергии пропорционален `число_вокселей × energy_time_bins × число_источников × 4 байта`. VAL не устанавливает фиксированный лимит памяти мира. Приложение проверяет переполнение арифметики, доступную память хоста (если ОС позволяет её получить), а также реальные лимиты GPU на текстуры, буферы и compute-dispatch. Если конфигурация превышает возможности выбранного устройства, создание ресурсов будет отклонено. Уменьшите число вокселей или временных бинов либо используйте GPU с более высокими доступными лимитами.
+Energy-history memory is proportional to `voxel_count × energy_time_bins × number_of_sources × 4 bytes`. VAL sets no fixed world memory limit. The application checks arithmetic overflow, available host memory (when the OS allows querying it) and the real GPU limits for textures, buffers and compute dispatch. If the configuration exceeds the selected device, resource creation is rejected. Reduce voxels or time bins, or use a GPU with higher limits.
 
 <a id="controls"></a>
-### Элементы управления
+### Controls
 
-| Ввод | Действие |
+| Input | Action |
 |---|---|
-| Удерживать левую кнопку мыши и перемещать курсор | Орбитальное вращение камеры. Начинать перетаскивание нужно над областью сцены. |
-| Колесо мыши | Приближение/отдаление камеры над областью сцены. |
-| `W` / `A` / `S` / `D` | Перемещать точку наведения камеры. |
-| `Q` / `E` | Перемещать точку наведения вниз/вверх. |
-| `Space` | Пауза/продолжение воспроизведения. |
-| `R` | Сбросить временную шкалу к нулю. |
-| `[` / `]` | Уменьшить/увеличить скорость воспроизведения. |
-| `,` / `.` | Переместиться по временной шкале на один настроенный бин. |
-| `-` / `=` | Уменьшить/увеличить отображаемую частоту. |
+| Hold left mouse button and move | Orbit the camera. The drag must start over the scene area. |
+| Mouse wheel | Zoom the camera in/out over the scene area. |
+| `W` / `A` / `S` / `D` | Move the camera target. |
+| `Q` / `E` | Move the camera target down/up. |
+| `Space` | Pause/resume playback. |
+| `R` | Reset the timeline to zero. |
+| `[` / `]` | Decrease/increase playback speed. |
+| `,` / `.` | Step the timeline by one configured bin. |
+| `-` / `=` | Decrease/increase the displayed frequency. |
 
-Ввод камеры маршрутизируется по прямоугольнику области сцены: орбитальное вращение и колесо работают, если жест начинается над сценой, а не над панелью редактора. Начатое перетаскивание остаётся активным, даже если курсор пересекает панель, и заканчивается при отпускании кнопки. Клавиатурная навигация отключается, пока текстовое поле редактора принимает ввод; отпускание клавиш отслеживается в любом случае, чтобы движение не оставалось зафиксированным после смены фокуса или пересчёта.
+Camera input is routed by the scene-area rectangle: orbit and wheel work when the gesture starts over the scene, not over an editor panel. A drag that has started stays active even if the cursor crosses a panel and ends on button release. Keyboard navigation is disabled while an editor text field is receiving input; key releases are always tracked so movement does not stay stuck after a focus change or rebuild.
 
-<p align="right">(<a href="#readme-top">Наверх</a>)</p>
-
-
-
-<a id="acknowledgments"></a>
-## Благодарности
-
-- [Best-README-Template](https://github.com/othneildrew/Best-README-Template) — структура документации.
-- [wgpu](https://wgpu.rs/) — переносимые GPU-вычисления и рендеринг.
-- [egui](https://github.com/emilk/egui) — интерфейс в режиме immediate mode.
-- [Rust](https://www.rust-lang.org/) и сообществу открытых библиотек экосистемы.
-
-<p align="right">(<a href="#readme-top">Наверх</a>)</p>
-
+<p align="right">(<a href="#readme-top">Back to top</a>)</p>
 
 <a id="audio-and-listener"></a>
-## Импорт аудио и виртуальный приёмник
+## Audio import and virtual listener
 
-Импортёр принимает MP3 и WAV (PCM 8/16/24/32-bit или IEEE-float 32-bit). Многоканальная запись сводится к моно для текущего анализа; частота дискретизации сохраняется. В окне отображается миниатюрная форма исходного сигнала и сводный спектр. Команда **Create 8-band emitter set** строит до восьми логарифмически распределённых частотных источников по усреднённому спектру. После **Apply & rebuild** GPU рассчитывает отдельный частотный канал для каждого такого источника.
+The importer accepts MP3 and WAV (PCM 8/16/24/32-bit or IEEE-float 32-bit). Multichannel recordings are downmixed to mono for the current analysis; the sample rate is preserved. The window shows a miniature waveform of the source signal and a summary spectrum. **Create 8-band emitter set** builds up to eight logarithmically spaced frequency sources from the average spectrum. After **Apply & rebuild** the GPU computes a separate frequency channel for each such source.
 
-Виртуальный приёмник настраивается в Properties → **World listener**. GPU-приёмник является поглощающей круглой апертурой: когда пакет пересекает её плоскость внутри радиуса, энергия добавляется к результату соответствующего источника, после чего пакет прекращает движение. В разделе **GPU listener capture by emitter frequency** показываются принятая энергия и процент передачи для каждого источника. Результат экспортируется в CSV.
+The virtual receiver is configured in Properties → **World listener**. The GPU receiver is an absorbing circular aperture: when a packet crosses its plane inside the radius, the energy is added to the corresponding source's result and the packet stops. **GPU listener capture by emitter frequency** shows the received energy and transmission percentage for each source. The result can be exported to CSV.
 
-Для самой загруженной записи доступна отдельная команда **Propagate recording through material → listener**. Она использует CPU FFT и частотную характеристику прямого пути от выбранного источника до приёмника, затем строит выходную монофоническую запись с оценённым временем распространения. Графики показывают входную, принятую и потерянную спектральную мощность; доступны экспорт CSV и WAV.
+For the loaded recording a separate command, **Propagate recording through material → listener**, is available. It uses a CPU FFT and the frequency response of the direct path from the selected source to the receiver, then builds a mono output recording with the estimated propagation delay. Plots show input, received and lost spectral power; CSV and WAV export are available.
 
-**Ограничение аудиоанализа:** этот офлайн-проход не подаёт каждый аудиоотсчёт в GPU Monte-Carlo решатель. Он оценивает прямой путь, частотно-зависимое поглощение/рассеяние и передачу на границах; он не реконструирует когерентную фазу поля, дифракцию, интерференцию или статистические многолучевые траектории. Результат следует рассматривать как приближение для сравнительного анализа, а не как точную запись физически измеренного сигнала.
+**Audio analysis limitation:** this offline pass does not feed each audio sample into the GPU Monte Carlo solver. It estimates the direct path, frequency-dependent absorption/scattering and boundary transmission; it does not reconstruct coherent field phase, diffraction, interference or statistical multipath. Treat the result as an approximation for comparative analysis, not as an exact recording of a physically measured signal.
 
-## Процедурная структура материала
+### Procedural material structure
 
-В Properties → **Felt materials → Appearance** настраиваются базовый цвет и прозрачность, рисунок (нетканый войлок, ткань, гладкая поверхность или случайные волокна), масштаб, контраст и направление волокон. Эти параметры формируют видимый процедурный рисунок объёма и не подменяют микроструктурную акустическую модель. Для изменения локальной неоднородности среды отдельно доступны **Gradient strength**, **Clump scale** и **Clump strength**.
+Properties → **Felt materials → Appearance** sets the base colour and opacity, the pattern (non-woven felt, woven, smooth or random fibres), and fibre scale, contrast and direction. These parameters shape the visible procedural pattern of the volume and do not replace a microstructural acoustic model. **Gradient strength**, **Clump scale** and **Clump strength** separately change the local inhomogeneity of the medium.
+
+---
+
+<a id="acknowledgments"></a>
+## Acknowledgments
+
+- [Best-README-Template](https://github.com/othneildrew/Best-README-Template) — documentation structure.
+- [wgpu](https://wgpu.rs/) — portable GPU compute and rendering.
+- [egui](https://github.com/emilk/egui) — immediate-mode interface.
+- [Rust](https://www.rust-lang.org/) and the community of open-source libraries in its ecosystem.
+
+<p align="right">(<a href="#readme-top">Back to top</a>)</p>

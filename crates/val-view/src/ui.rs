@@ -34,13 +34,13 @@ impl UiTheme {
     ];
 
     pub fn label(self) -> &'static str {
-        match self {
+        crate::i18n::tr(match self {
             Self::Light => "Light",
             Self::Dark => "Dark",
             Self::Ocean => "Palette 1 — Ocean / Orange",
             Self::TealCoral => "Palette 2 — Teal / Coral",
             Self::Crimson => "Palette 3 — Crimson",
-        }
+        })
     }
 
     fn key(self) -> &'static str {
@@ -169,8 +169,6 @@ pub enum ViewportMode {
     /// Existing energy-volume rendering.
     #[default]
     WaveField,
-    /// UI mode placeholder; the current renderer does not yet isolate a material.
-    MaterialInterior,
 }
 
 impl UiTheme {
@@ -186,11 +184,39 @@ impl UiTheme {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum SliceMode {
+    #[default]
+    Off,
+    Slab,
+    Cut,
+}
+
+impl SliceMode {
+    pub const ALL: [SliceMode; 3] = [SliceMode::Off, SliceMode::Slab, SliceMode::Cut];
+
+    pub fn label(self) -> &'static str {
+        crate::i18n::tr(match self {
+            SliceMode::Off => "Off",
+            SliceMode::Slab => "Thin slab",
+            SliceMode::Cut => "Cut half",
+        })
+    }
+}
+
 pub struct UiState {
-    pub results: crate::results::ResultsState,
+    pub slice_mode: SliceMode,
+    /// 0 = X, 1 = Y, 2 = Z.
+    pub slice_axis: usize,
+    /// Plane position along the axis in mm; negative means "not set yet" (centre of the world).
+    pub slice_pos_mm: f32,
+    pub slice_thickness_vox: f32,
+    pub slice_align_requested: bool,
     /// Preset names found in `configs/`, refreshed on demand.
     pub presets: Vec<String>,
+    pub results: crate::results::ResultsState,
     pub selected_preset: Option<String>,
+    pub properties_open: bool,
     pub preset_name: String,
     /// Rebuild the scene immediately after a preset is loaded.
     pub preset_auto_apply: bool,
@@ -228,9 +254,15 @@ pub struct UiState {
 impl Default for UiState {
     fn default() -> Self {
         Self {
-            results: crate::results::ResultsState::default(),
+            slice_mode: SliceMode::Off,
+            slice_axis: 2,
+            slice_pos_mm: -1.0,
+            slice_thickness_vox: 2.0,
+            slice_align_requested: false,
             presets: Vec::new(),
+            results: crate::results::ResultsState::default(),
             selected_preset: None,
+            properties_open: true,
             preset_name: String::new(),
             preset_auto_apply: true,
             preset_request: None,
@@ -257,6 +289,19 @@ impl Default for UiState {
     }
 }
 
+impl UiState {
+    /// Uniform for the volume shader's slice clip: [mode, axis, plane position m, slab half-thickness m].
+    pub fn slice_uniform(&self, voxel_size_mm: f32) -> [f32; 4] {
+        let mode = match self.slice_mode {
+            SliceMode::Off => return [0.0; 4],
+            SliceMode::Slab => 1.0,
+            SliceMode::Cut => 2.0,
+        };
+        let half_m = 0.5 * self.slice_thickness_vox.max(1.0) * voxel_size_mm * 0.001;
+        [mode, self.slice_axis.min(2) as f32, self.slice_pos_mm.max(0.0) * 0.001, half_m]
+    }
+}
+
 pub fn draw(
     ctx: &egui::Context,
     config: &mut AppConfig,
@@ -274,6 +319,7 @@ pub fn draw(
         state.presets_loaded = true;
         state.preset_request = Some(PresetRequest::Refresh);
     }
+
     crate::results::draw_window(ctx, &mut state.results, &state.presets);
 
     // 1) Application menu and command toolbar (Blender / CAD-style layout).
@@ -281,19 +327,19 @@ pub fn draw(
         ui.horizontal(|ui| {
             ui.strong("VAL");
             ui.separator();
-            ui.menu_button("File", |ui| {
-                if ui.button("Save configuration…").clicked() {
+            ui.menu_button(crate::i18n::tr("File"), |ui| {
+                if ui.button(crate::i18n::tr("Save configuration…")).clicked() {
                     action = UiAction::Save;
                     ui.close_menu();
                 }
             });
-            ui.menu_button("Edit", |ui| {
-                ui.label("Configuration editing is in the Properties panel");
+            ui.menu_button(crate::i18n::tr("Edit"), |ui| {
+                ui.label(crate::i18n::tr("Configuration editing is in the Properties panel"));
             });
-            ui.menu_button("View", |ui| {
-                ui.label("Viewport layouts");
+            ui.menu_button(crate::i18n::tr("View"), |ui| {
+                ui.label(crate::i18n::tr("Viewport layouts"));
                 ui.separator();
-                ui.menu_button("Theme", |ui| {
+                ui.menu_button(crate::i18n::tr("Theme"), |ui| {
                     for theme in UiTheme::ALL {
                         if ui
                             .selectable_label(state.theme == theme, theme.label())
@@ -307,35 +353,35 @@ pub fn draw(
                     }
                 });
             });
-            ui.menu_button("Simulation", |ui| {
-                if ui.button("Apply & rebuild").clicked() {
+            ui.menu_button(crate::i18n::tr("Simulation"), |ui| {
+                if ui.button(crate::i18n::tr("Apply & rebuild")).clicked() {
                     action = UiAction::Apply;
                     ui.close_menu();
                 }
             });
-            ui.menu_button("Help", |ui| {
-                ui.label("Virtual Acoustic Laboratory");
+            ui.menu_button(crate::i18n::tr("Help"), |ui| {
+                ui.label(crate::i18n::tr("Virtual Acoustic Laboratory"));
             });
             ui.separator();
-            if ui.button("Run / Pause").clicked() {
+            if ui.button(crate::i18n::tr("Run / Pause")).clicked() {
                 playback.toggle_pause();
             }
-            if ui.button("Reset").clicked() {
+            if ui.button(crate::i18n::tr("Reset")).clicked() {
                 playback.reset();
             }
             ui.separator();
-            if ui.button("Apply & rebuild").clicked() {
+            if ui.button(crate::i18n::tr("Apply & rebuild")).clicked() {
                 action = UiAction::Apply;
             }
-            if ui.button("Save").clicked() {
+            if ui.button(crate::i18n::tr("Save")).clicked() {
                 action = UiAction::Save;
             }
             ui.separator();
-            ui.label("Preset");
-            if ui.small_button("<").on_hover_text("Previous preset").clicked() {
+            ui.label(crate::i18n::tr("Preset"));
+            if ui.small_button("<").on_hover_text(crate::i18n::tr("Previous preset")).clicked() {
                 state.preset_request = Some(PresetRequest::Step(-1));
             }
-            let current_preset = state.selected_preset.clone().unwrap_or_else(|| "(none)".into());
+            let current_preset = state.selected_preset.clone().unwrap_or_else(|| crate::i18n::tr("(none)").into());
             egui::ComboBox::from_id_source("preset_combo")
                 .selected_text(current_preset)
                 .show_ui(ui, |ui| {
@@ -346,12 +392,25 @@ pub fn draw(
                         }
                     }
                 });
-            if ui.small_button(">").on_hover_text("Next preset").clicked() {
+            if ui.small_button(">").on_hover_text(crate::i18n::tr("Next preset")).clicked() {
                 state.preset_request = Some(PresetRequest::Step(1));
             }
             ui.separator();
-            if ui.selectable_label(state.results.open, "Results").clicked() {
+            if ui.selectable_label(state.results.open, crate::i18n::tr("Results")).clicked() {
                 state.results.open = !state.results.open;
+            }
+            ui.separator();
+            ui.label(crate::i18n::tr("Language"));
+            let mut lang = crate::i18n::get();
+            egui::ComboBox::from_id_source("val_language")
+                .selected_text(lang.label())
+                .show_ui(ui, |ui| {
+                    for l in crate::i18n::Lang::ALL {
+                        ui.selectable_value(&mut lang, l, l.label());
+                    }
+                });
+            if lang != crate::i18n::get() {
+                crate::i18n::set(lang);
             }
         });
     });
@@ -363,12 +422,12 @@ pub fn draw(
         .max_width(340.0)
         .resizable(true)
         .show(ctx, |ui| {
-            ui.heading("Scene");
+            ui.heading(crate::i18n::tr("Scene"));
             egui::ScrollArea::vertical().show(ui, |ui| {
                 egui::CollapsingHeader::new(format!("Emitters ({})", config.emitters.len()))
                     .default_open(true)
                     .show(ui, |ui| {
-                        ui.checkbox(&mut state.show_all_emitters, "Show all emitters in wave field");
+                        ui.checkbox(&mut state.show_all_emitters, crate::i18n::tr("Show all emitters in wave field"));
                         for (index, emitter) in config.emitters.iter().enumerate() {
                             if ui
                                 .selectable_label(
@@ -397,7 +456,7 @@ pub fn draw(
                             }
                         }
                     });
-                egui::CollapsingHeader::new("Environment")
+                egui::CollapsingHeader::new(crate::i18n::tr("Environment"))
                     .default_open(false)
                     .show(ui, |ui| {
                         ui.label(format!(
@@ -412,19 +471,38 @@ pub fn draw(
         });
 
     // 3) Properties Inspector: existing configuration editors, moved to the right.
+    if !state.properties_open {
+        egui::SidePanel::right("val_properties_collapsed")
+            .exact_width(28.0)
+            .resizable(false)
+            .show(ctx, |ui| {
+                if ui.button("◀").on_hover_text(crate::i18n::tr("Show properties")).clicked() {
+                    state.properties_open = true;
+                }
+            });
+    } else {
+    let max_props_width = (ctx.screen_rect().width() * 0.75).max(200.0);
     egui::SidePanel::right("val_properties_inspector")
         .default_width(360.0)
-        .min_width(290.0)
-        .max_width(500.0)
+        .min_width(160.0)
+        .max_width(max_props_width)
         .resizable(true)
         .show(ctx, |ui| {
-            egui::ScrollArea::vertical()
+            egui::ScrollArea::both()
                 .auto_shrink([false, false])
                 .show(ui, |ui| {
-                    ui.heading("Properties");
-                    ui.label("Selected scene object and experiment settings");
+                    let dims = config.world.dimensions_mm;
+                    let voxel = config.world.voxel_size_mm.max(0.01);
                     ui.horizontal(|ui| {
-                        ui.label("Interface theme");
+                        ui.heading(crate::i18n::tr("Properties"));
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if ui.small_button("▶").on_hover_text(crate::i18n::tr("Collapse properties")).clicked() {
+                                state.properties_open = false;
+                            }
+                        });
+                    });
+                    ui.horizontal(|ui| {
+                        ui.label(crate::i18n::tr("Interface theme"));
                         let mut selected_theme = state.theme;
                         egui::ComboBox::from_id_source("val_theme_properties")
                             .selected_text(selected_theme.label())
@@ -439,28 +517,25 @@ pub fn draw(
                             state.theme.apply(ctx);
                         }
                     });
-                    ui.add_space(6.0);
-                    egui::CollapsingHeader::new("Viewport overlays")
+                    ui.add_space(4.0);
+                    egui::CollapsingHeader::new(crate::i18n::tr("Viewport overlays"))
                         .default_open(true)
                         .show(ui, |ui| {
-                            ui.checkbox(&mut state.show_boundaries, "Show world/material boundaries");
-                            ui.add(egui::Slider::new(&mut state.ray_opacity, 0.02..=10.0).logarithmic(true).text("Ray opacity"));
-                            ui.small("Use the Packet paths tab to show the sampled GPU packet trajectories.");
-                            ui.small("Ray view draws a deterministic sample of actual GPU packet paths; the energy solve still uses every configured packet.");
-                            ui.small("Line color identifies the emitter; brightness follows the packet's remaining energy.");
+                            ui.checkbox(&mut state.show_boundaries, crate::i18n::tr("Show world/material boundaries"));
                             ui.small(format!(
-                                "Debug sample: up to {} rays per emitter × {} segments per ray.",
+                                "{}{} rays × {} segments per emitter.",
+                                crate::i18n::tr("Ray/wave opacity and gain sliders are in the viewport toolbar. Packet paths: up to "),
                                 crate::renderer::DEBUG_RAYS_PER_EMITTER,
                                 crate::renderer::DEBUG_MAX_SEGMENTS_PER_RAY,
                             ));
                         });
 
-                    egui::CollapsingHeader::new("Audio source")
-                        .default_open(true)
+                    egui::CollapsingHeader::new(crate::i18n::tr("Audio source"))
+                        .default_open(false)
                         .show(ui, |ui| {
-                            ui.label("MP3 or PCM WAV recording");
+                            ui.label(crate::i18n::tr("MP3 or PCM WAV recording"));
                             ui.horizontal(|ui| {
-                                if ui.button("Browse…").clicked() {
+                                if ui.button(crate::i18n::tr("Browse…")).clicked() {
                                     if let Some(path) = rfd::FileDialog::new()
                                         .add_filter("Audio files", &["mp3", "wav"])
                                         .pick_file()
@@ -469,25 +544,25 @@ pub fn draw(
                                         state.audio_load_requested = true;
                                     }
                                 }
-                                if ui.button("Load").clicked() {
+                                if ui.button(crate::i18n::tr("Load")).clicked() {
                                     state.audio_load_requested = true;
                                 }
                             });
                             ui.text_edit_singleline(&mut state.audio_path);
                             ui.small(&state.audio_summary);
                             if state.audio_source.is_some()
-                                && ui.button("Create 8-band emitter set").clicked()
+                                && ui.button(crate::i18n::tr("Create 8-band emitter set")).clicked()
                             {
                                 state.audio_build_emitters_requested = true;
                             }
-                            ui.small("The 8-band emitter set is a static average-spectrum approximation. The listener audio pass below instead processes the decoded recording as a broadband signal.");
+                            ui.small(crate::i18n::tr("The 8-band emitter set is a static average-spectrum approximation. The listener audio pass below instead processes the decoded recording as a broadband signal."));
                             if let Some(clip) = audio.clip.as_ref() {
                                 ui.separator();
                                 ui.small(format!(
                                     "Listener input ready · {:.2} s · {} Hz · {} channel(s)",
                                     clip.duration_seconds(), clip.sample_rate_hz, clip.source_channels
                                 ));
-                                if ui.button("Propagate recording through material -> listener").clicked() {
+                                if ui.button(crate::i18n::tr("Propagate recording through material -> listener")).clicked() {
                                     action = UiAction::ProcessAudio;
                                 }
                             }
@@ -504,51 +579,47 @@ pub fn draw(
                                     capture.total_lost_power,
                                 ));
                                 draw_listener_spectrum(ui, capture);
-                                ui.label("Reconstructed listener WAV path");
+                                ui.label(crate::i18n::tr("Reconstructed listener WAV path"));
                                 ui.text_edit_singleline(&mut audio.output_wav_path);
-                                if ui.button("Export listener WAV").clicked() {
+                                if ui.button(crate::i18n::tr("Export listener WAV")).clicked() {
                                     action = UiAction::ExportListenerWav;
                                 }
-                                ui.label("Listener spectrum CSV path");
+                                ui.label(crate::i18n::tr("Listener spectrum CSV path"));
                                 ui.text_edit_singleline(&mut audio.output_csv_path);
-                                if ui.button("Export listener spectrum CSV").clicked() {
+                                if ui.button(crate::i18n::tr("Export listener spectrum CSV")).clicked() {
                                     action = UiAction::ExportListenerCsv;
                                 }
                             }
                         });
 
-                    egui::CollapsingHeader::new("World listener")
+                    egui::CollapsingHeader::new(crate::i18n::tr("World listener"))
                         .default_open(true)
                         .show(ui, |ui| {
-                            ui.label("Absorbing receiver position (mm)");
-                            vec3_drag(ui, "X##listener", &mut config.listener.position_mm[0], 0.5);
-                            vec3_drag(ui, "Y##listener", &mut config.listener.position_mm[1], 0.5);
-                            vec3_drag(ui, "Z##listener", &mut config.listener.position_mm[2], 0.5);
-                            ui.label("Face normal (points toward source)");
-                            vec3_drag(ui, "X##listener_normal", &mut config.listener.normal[0], 0.05);
-                            vec3_drag(ui, "Y##listener_normal", &mut config.listener.normal[1], 0.05);
-                            vec3_drag(ui, "Z##listener_normal", &mut config.listener.normal[2], 0.05);
-                            scalar(ui, "Aperture radius (mm)", &mut config.listener.radius_mm, 0.25, 0.1..=1000.0);
-                            ui.small("The listener is an absorbing measurement plane. Captured GPU packet energy is recorded and does not continue beyond the receiver.");
+                            ui.label(crate::i18n::tr("Absorbing receiver position (mm)"));
+                            vec3_row(ui, &mut config.listener.position_mm, 0.5, [0.0;3], dims, None);
+                            ui.label(crate::i18n::tr("Face normal (points toward source)"));
+                            vec3_row(ui, &mut config.listener.normal, 0.05, [-1.0;3], [1.0;3], None);
+                            scalar(ui, crate::i18n::tr("Aperture radius (mm)"), &mut config.listener.radius_mm, 0.25, 0.1..=1000.0);
+                            ui.small(crate::i18n::tr("The listener is an absorbing measurement plane. Captured GPU packet energy is recorded and does not continue beyond the receiver."));
                         });
 
-                    egui::CollapsingHeader::new("GPU listener capture by emitter frequency")
-                        .default_open(true)
+                    egui::CollapsingHeader::new(crate::i18n::tr("GPU listener capture by emitter frequency"))
+                        .default_open(false)
                         .show(ui, |ui| {
                             draw_packet_listener_capture(ui, packet_listener);
                             audio.ensure_default_paths();
-                            ui.label("Packet listener CSV path");
+                            ui.label(crate::i18n::tr("Packet listener CSV path"));
                             ui.text_edit_singleline(&mut audio.output_packet_csv_path);
-                            if ui.button("Export packet listener CSV").clicked() {
+                            if ui.button(crate::i18n::tr("Export packet listener CSV")).clicked() {
                                 action = UiAction::ExportPacketListenerCsv;
                             }
                         });
 
-                    egui::CollapsingHeader::new("Sound emitters")
+                    egui::CollapsingHeader::new(crate::i18n::tr("Sound emitters"))
                         .default_open(true)
                         .show(ui, |ui| {
                             ui.horizontal(|ui| {
-                                if ui.button("+ Add emitter").clicked() {
+                                if ui.button(crate::i18n::tr("+ Add emitter")).clicked() {
                                     let mut emitter = EmitterConfig::default();
                                     emitter.name = unique_name("emitter", config.emitters.iter().map(|item| item.name.as_str()));
                                     emitter.position_mm = [
@@ -561,7 +632,7 @@ pub fn draw(
                                     config.emitters.push(emitter);
                                     state.selected_emitter = config.emitters.len() - 1;
                                 }
-                                if ui.add_enabled(config.emitters.len() > 1, egui::Button::new("Remove")).clicked() {
+                                if ui.add_enabled(config.emitters.len() > 1, egui::Button::new(crate::i18n::tr("Remove"))).clicked() {
                                     if state.selected_emitter < config.emitters.len() {
                                         config.emitters.remove(state.selected_emitter);
                                     }
@@ -571,52 +642,34 @@ pub fn draw(
 
                             if !config.emitters.is_empty() {
                                 state.selected_emitter = state.selected_emitter.min(config.emitters.len() - 1);
-                                let previous_selection = state.selected_emitter;
-                                egui::ComboBox::from_id_source("selected_emitter")
-                                    .selected_text(&config.emitters[state.selected_emitter].name)
-                                    .show_ui(ui, |ui| {
-                                        for (index, emitter) in config.emitters.iter().enumerate() {
-                                            ui.selectable_value(
-                                                &mut state.selected_emitter,
-                                                index,
-                                                &emitter.name,
-                                            );
-                                        }
-                                    });
-                                if state.selected_emitter != previous_selection {
-                                    playback.frequency_hz = config.emitters[state.selected_emitter].frequency_hz;
-                                }
-
+                                ui.label(egui::RichText::new(format!("{}{}", crate::i18n::tr("Editing: "), config.emitters[state.selected_emitter].name)).strong());
+                                ui.small(crate::i18n::tr("Select emitters in the Scene list on the left."));
                                 let emitter = &mut config.emitters[state.selected_emitter];
-                                ui.label("Identity");
+                                ui.label(crate::i18n::tr("Identity"));
                                 ui.text_edit_singleline(&mut emitter.name);
-                                ui.label("Position (mm)");
-                                vec3_drag(ui, "X", &mut emitter.position_mm[0], 0.5);
-                                vec3_drag(ui, "Y", &mut emitter.position_mm[1], 0.5);
-                                vec3_drag(ui, "Z", &mut emitter.position_mm[2], 0.5);
-                                scalar(ui, "Source radius (mm)", &mut emitter.radius_mm, 0.1, 0.1..=50.0);
-                                scalar(ui, "Frequency (Hz)", &mut emitter.frequency_hz, 100.0, 1.0..=200_000.0);
-                                scalar(ui, "Relative amplitude", &mut emitter.amplitude, 0.01, 0.0..=100.0);
-                                ui.label("Emission direction");
-                                vec3_drag(ui, "X##dir", &mut emitter.direction[0], 0.05);
-                                vec3_drag(ui, "Y##dir", &mut emitter.direction[1], 0.05);
-                                vec3_drag(ui, "Z##dir", &mut emitter.direction[2], 0.05);
+                                ui.label(crate::i18n::tr("Position (mm)"));
+                                vec3_row(ui, &mut emitter.position_mm, 0.5, [0.0;3], dims, None);
+                                scalar(ui, crate::i18n::tr("Source radius (mm)"), &mut emitter.radius_mm, 0.1, 0.1..=50.0);
+                                scalar(ui, crate::i18n::tr("Frequency (Hz)"), &mut emitter.frequency_hz, 100.0, 1.0..=200_000.0);
+                                scalar(ui, crate::i18n::tr("Relative amplitude"), &mut emitter.amplitude, 0.01, 0.0..=100.0);
+                                ui.label(crate::i18n::tr("Emission direction"));
+                                vec3_row(ui, &mut emitter.direction, 0.05, [-1.0;3], [1.0;3], None);
                                 scalar(
                                     ui,
-                                    "Cone half-angle (degrees)",
+                                    crate::i18n::tr("Cone half-angle (degrees)"),
                                     &mut emitter.cone_half_angle_degrees,
                                     1.0,
                                     1.0..=180.0,
                                 );
                             }
-                            ui.small("Emitter changes require a transport rebuild. Amplitudes are relative, not calibrated watts.");
+                            ui.small(crate::i18n::tr("Emitter changes require a transport rebuild. Amplitudes are relative, not calibrated watts."));
                         });
 
-                    egui::CollapsingHeader::new("Felt materials")
+                    egui::CollapsingHeader::new(crate::i18n::tr("Felt materials"))
                         .default_open(true)
                         .show(ui, |ui| {
                             ui.horizontal(|ui| {
-                                if ui.button("+ Add material").clicked() {
+                                if ui.button(crate::i18n::tr("+ Add material")).clicked() {
                                     let mut material = MaterialConfig::default();
                                     material.name = unique_name("felt", config.materials.iter().map(|item| item.name.as_str()));
                                     let voxel = config.world.voxel_size_mm;
@@ -637,7 +690,7 @@ pub fn draw(
                                     config.materials.push(material);
                                     state.selected_material = config.materials.len() - 1;
                                 }
-                                if ui.add_enabled(config.materials.len() > 1, egui::Button::new("Remove")).clicked() {
+                                if ui.add_enabled(config.materials.len() > 1, egui::Button::new(crate::i18n::tr("Remove"))).clicked() {
                                     if state.selected_material < config.materials.len() {
                                         config.materials.remove(state.selected_material);
                                     }
@@ -647,49 +700,48 @@ pub fn draw(
 
                             if !config.materials.is_empty() {
                                 state.selected_material = state.selected_material.min(config.materials.len() - 1);
-                                egui::ComboBox::from_id_source("selected_material")
-                                    .selected_text(&config.materials[state.selected_material].name)
-                                    .show_ui(ui, |ui| {
-                                        for (index, material) in config.materials.iter().enumerate() {
-                                            ui.selectable_value(
-                                                &mut state.selected_material,
-                                                index,
-                                                &material.name,
-                                            );
-                                        }
-                                    });
-
+                                ui.label(egui::RichText::new(format!("{}{}", crate::i18n::tr("Editing: "), config.materials[state.selected_material].name)).strong());
+                                ui.small(crate::i18n::tr("Select materials in the Scene list on the left."));
                                 let material = &mut config.materials[state.selected_material];
-                                ui.label("Identity");
+                                ui.label(crate::i18n::tr("Identity"));
                                 ui.text_edit_singleline(&mut material.name);
                                 let mut custom_seed = material.seed.is_some();
-                                if ui.checkbox(&mut custom_seed, "Override world-derived seed").changed() {
+                                if ui.checkbox(&mut custom_seed, crate::i18n::tr("Override world-derived seed")).changed() {
                                     material.seed = if custom_seed { Some(1) } else { None };
                                 }
                                 if let Some(seed) = material.seed.as_mut() {
-                                    ui.add(egui::DragValue::new(seed).prefix("Material seed "));
+                                    ui.add(egui::DragValue::new(seed).prefix(crate::i18n::tr("Material seed ")));
                                 }
-                                ui.label("Bounds · millimetres · half-open AABB");
+                                ui.label(crate::i18n::tr("Bounds · millimetres · half-open AABB"));
                                 for axis in 0..3 {
                                     ui.horizontal(|ui| {
                                         ui.label(["X", "Y", "Z"][axis]);
-                                        ui.add(egui::DragValue::new(&mut material.bounds_min_mm[axis]).speed(0.5).suffix(" min"));
-                                        ui.add(egui::DragValue::new(&mut material.bounds_max_mm[axis]).speed(0.5).suffix(" max"));
+                                        let hi_cap = dims[axis];
+                                        let max_now = material.bounds_max_mm[axis];
+                                        let r_min = ui.add(egui::DragValue::new(&mut material.bounds_min_mm[axis]).speed(0.5).range(0.0..=(max_now - voxel).max(0.0)).suffix(crate::i18n::tr(" min")));
+                                        let min_now = material.bounds_min_mm[axis];
+                                        let r_max = ui.add(egui::DragValue::new(&mut material.bounds_max_mm[axis]).speed(0.5).range((min_now + voxel).min(hi_cap)..=hi_cap).suffix(crate::i18n::tr(" max")));
+                                        if r_min.lost_focus() || r_min.drag_stopped() {
+                                            material.bounds_min_mm[axis] = (material.bounds_min_mm[axis] / voxel).round() * voxel;
+                                        }
+                                        if r_max.lost_focus() || r_max.drag_stopped() {
+                                            material.bounds_max_mm[axis] = (material.bounds_max_mm[axis] / voxel).round() * voxel;
+                                        }
                                     });
                                 }
                                 ui.separator();
-                                ui.label("Transport properties");
-                                scalar(ui, "Absorption sigma_a (1/m)", &mut material.sigma_a_m_inv, 0.5, 0.0..=10_000.0);
-                                scalar(ui, "Scattering sigma_s (1/m)", &mut material.sigma_s_m_inv, 0.5, 0.0..=10_000.0);
-                                scalar(ui, "Anisotropy g", &mut material.anisotropy_g, 0.01, -0.99..=0.99);
-                                scalar(ui, "Sound speed (m/s)", &mut material.sound_speed_mps, 1.0, 40.0..=343.0);
-                                scalar(ui, "Bulk density (kg/m^3)", &mut material.density_kg_m3, 1.0, 0.1..=10_000.0);
-                                scalar(ui, "Effective density (kg/m^3)", &mut material.effective_density_kg_m3, 0.05, 0.1..=100.0);
-                                scalar(ui, "Porosity", &mut material.porosity, 0.01, 0.0..=1.0);
-                                scalar(ui, "Absorption frequency exponent", &mut material.absorption_frequency_exponent, 0.01, -2.0..=4.0);
-                                scalar(ui, "Scattering frequency exponent", &mut material.scattering_frequency_exponent, 0.01, -2.0..=4.0);
+                                ui.label(crate::i18n::tr("Transport properties"));
+                                scalar(ui, crate::i18n::tr("Absorption sigma_a (1/m)"), &mut material.sigma_a_m_inv, 0.5, 0.0..=10_000.0);
+                                scalar(ui, crate::i18n::tr("Scattering sigma_s (1/m)"), &mut material.sigma_s_m_inv, 0.5, 0.0..=10_000.0);
+                                scalar(ui, crate::i18n::tr("Anisotropy g"), &mut material.anisotropy_g, 0.01, -0.99..=0.99);
+                                scalar(ui, crate::i18n::tr("Sound speed (m/s)"), &mut material.sound_speed_mps, 1.0, 40.0..=343.0);
+                                scalar(ui, crate::i18n::tr("Bulk density (kg/m^3)"), &mut material.density_kg_m3, 1.0, 0.1..=10_000.0);
+                                scalar(ui, crate::i18n::tr("Effective density (kg/m^3)"), &mut material.effective_density_kg_m3, 0.05, 0.1..=100.0);
+                                scalar(ui, crate::i18n::tr("Porosity"), &mut material.porosity, 0.01, 0.0..=1.0);
+                                scalar(ui, crate::i18n::tr("Absorption frequency exponent"), &mut material.absorption_frequency_exponent, 0.01, -2.0..=4.0);
+                                scalar(ui, crate::i18n::tr("Scattering frequency exponent"), &mut material.scattering_frequency_exponent, 0.01, -2.0..=4.0);
                                 ui.separator();
-                                ui.label("Structure laws");
+                                ui.label(crate::i18n::tr("Structure laws"));
                                 egui::ComboBox::from_id_source("gradient_axis")
                                     .selected_text(["X", "Y", "Z"][material.gradient_axis.min(2)])
                                     .show_ui(ui, |ui| {
@@ -697,99 +749,96 @@ pub fn draw(
                                         ui.selectable_value(&mut material.gradient_axis, 1, "Y");
                                         ui.selectable_value(&mut material.gradient_axis, 2, "Z");
                                     });
-                                scalar(ui, "Gradient strength", &mut material.gradient_strength, 0.01, 0.0..=5.0);
-                                scalar(ui, "Clump scale (1/m)", &mut material.clump_scale_per_m, 1.0, 0.1..=10_000.0);
-                                scalar(ui, "Clump strength", &mut material.clump_strength, 0.01, 0.0..=1.0);
+                                scalar(ui, crate::i18n::tr("Gradient strength"), &mut material.gradient_strength, 0.01, 0.0..=5.0);
+                                scalar(ui, crate::i18n::tr("Clump scale (1/m)"), &mut material.clump_scale_per_m, 1.0, 0.1..=10_000.0);
+                                scalar(ui, crate::i18n::tr("Clump strength"), &mut material.clump_strength, 0.01, 0.0..=1.0);
                                 ui.separator();
-                                ui.label("Appearance");
+                                ui.label(crate::i18n::tr("Appearance"));
                                 ui.color_edit_button_rgb(&mut material.visual_color);
-                                scalar(ui, "Base opacity", &mut material.visual_opacity, 0.001, 0.0..=1.0);
+                                scalar(ui, crate::i18n::tr("Base opacity"), &mut material.visual_opacity, 0.001, 0.0..=1.0);
                                 egui::ComboBox::from_id_source("material_texture_pattern")
-                                    .selected_text(["Non-woven felt", "Woven", "Smooth", "Random fibres"][material.texture_pattern.min(3) as usize])
+                                    .selected_text(crate::i18n::tr(["Non-woven felt", "Woven", "Smooth", "Random fibres"][material.texture_pattern.min(3) as usize]))
                                     .show_ui(ui, |ui| {
-                                        ui.selectable_value(&mut material.texture_pattern, 0, "Non-woven felt");
-                                        ui.selectable_value(&mut material.texture_pattern, 1, "Woven");
-                                        ui.selectable_value(&mut material.texture_pattern, 2, "Smooth");
-                                        ui.selectable_value(&mut material.texture_pattern, 3, "Random fibres");
+                                        ui.selectable_value(&mut material.texture_pattern, 0, crate::i18n::tr("Non-woven felt"));
+                                        ui.selectable_value(&mut material.texture_pattern, 1, crate::i18n::tr("Woven"));
+                                        ui.selectable_value(&mut material.texture_pattern, 2, crate::i18n::tr("Smooth"));
+                                        ui.selectable_value(&mut material.texture_pattern, 3, crate::i18n::tr("Random fibres"));
                                     });
-                                scalar(ui, "Fibre scale (mm)", &mut material.texture_scale_mm, 0.05, 0.05..=50.0);
-                                scalar(ui, "Texture contrast", &mut material.texture_strength, 0.01, 0.0..=1.0);
-                                scalar(ui, "Fibre direction (deg)", &mut material.texture_direction_degrees, 1.0, -360.0..=360.0);
+                                scalar(ui, crate::i18n::tr("Fibre scale (mm)"), &mut material.texture_scale_mm, 0.05, 0.05..=50.0);
+                                scalar(ui, crate::i18n::tr("Texture contrast"), &mut material.texture_strength, 0.01, 0.0..=1.0);
+                                scalar(ui, crate::i18n::tr("Fibre direction (deg)"), &mut material.texture_direction_degrees, 1.0, -360.0..=360.0);
                             }
-                            ui.small("Material geometry and transport coefficients are regenerated on Apply.");
+                            ui.small(crate::i18n::tr("Material geometry and transport coefficients are regenerated on Apply."));
                         });
 
-                    egui::CollapsingHeader::new("World and air")
+                    egui::CollapsingHeader::new(crate::i18n::tr("World and air"))
                         .default_open(false)
                         .show(ui, |ui| {
-                            ui.label("World dimensions (mm)");
-                            vec3_drag(ui, "X##world", &mut config.world.dimensions_mm[0], 1.0);
-                            vec3_drag(ui, "Y##world", &mut config.world.dimensions_mm[1], 1.0);
-                            vec3_drag(ui, "Z##world", &mut config.world.dimensions_mm[2], 1.0);
-                            scalar(ui, "Voxel size (mm)", &mut config.world.voxel_size_mm, 0.1, 0.1..=20.0);
-                            scalar(ui, "Air sound speed (m/s)", &mut config.world.air_speed_mps, 1.0, 100.0..=500.0);
-                            scalar(ui, "Air density (kg/m^3)", &mut config.world.air_density_kg_m3, 0.01, 0.1..=10.0);
-                            scalar(ui, "Air absorption (1/m)", &mut config.world.air_absorption_m_inv, 0.01, 0.0..=100.0);
-                            scalar(ui, "Air absorption frequency exponent", &mut config.world.air_absorption_frequency_exponent, 0.01, -2.0..=4.0);
-                            ui.add(egui::DragValue::new(&mut config.world.seed).prefix("Seed "));
+                            ui.label(crate::i18n::tr("World dimensions (mm)"));
+                            vec3_row(ui, &mut config.world.dimensions_mm, 1.0, [voxel;3], [100_000.0;3], Some(voxel));
+                            scalar(ui, crate::i18n::tr("Voxel size (mm)"), &mut config.world.voxel_size_mm, 0.1, 0.1..=20.0);
+                            scalar(ui, crate::i18n::tr("Air sound speed (m/s)"), &mut config.world.air_speed_mps, 1.0, 100.0..=500.0);
+                            scalar(ui, crate::i18n::tr("Air density (kg/m^3)"), &mut config.world.air_density_kg_m3, 0.01, 0.1..=10.0);
+                            scalar(ui, crate::i18n::tr("Air absorption (1/m)"), &mut config.world.air_absorption_m_inv, 0.01, 0.0..=100.0);
+                            scalar(ui, crate::i18n::tr("Air absorption frequency exponent"), &mut config.world.air_absorption_frequency_exponent, 0.01, -2.0..=4.0);
+                            ui.add(egui::DragValue::new(&mut config.world.seed).prefix(crate::i18n::tr("Seed ")));
                         });
 
-                    egui::CollapsingHeader::new("Camera")
+                    egui::CollapsingHeader::new(crate::i18n::tr("Camera"))
                         .default_open(false)
                         .show(ui, |ui| {
-                            ui.label("Look-at target (mm)");
-                            vec3_drag(ui, "X##camera", &mut config.camera.target_mm[0], 1.0);
-                            vec3_drag(ui, "Y##camera", &mut config.camera.target_mm[1], 1.0);
-                            vec3_drag(ui, "Z##camera", &mut config.camera.target_mm[2], 1.0);
-                            scalar(ui, "Yaw (rad)", &mut config.camera.yaw_radians, 0.01, -6.283..=6.283);
-                            scalar(ui, "Pitch (rad)", &mut config.camera.pitch_radians, 0.01, -1.5..=1.5);
-                            scalar(ui, "Distance (mm)", &mut config.camera.distance_mm, 1.0, 1.0..=100_000.0);
-                            scalar(ui, "Minimum distance", &mut config.camera.min_distance_mm, 1.0, 1.0..=100_000.0);
-                            scalar(ui, "Maximum distance", &mut config.camera.max_distance_mm, 1.0, 1.0..=100_000.0);
-                            scalar(ui, "Movement speed (m/s)", &mut config.camera.movement_speed_mps, 0.01, 0.001..=10.0);
+                            ui.label(crate::i18n::tr("Look-at target (mm)"));
+                            vec3_row(ui, &mut config.camera.target_mm, 1.0, [0.0;3], dims, None);
+                            scalar(ui, crate::i18n::tr("Yaw (rad)"), &mut config.camera.yaw_radians, 0.01, -6.283..=6.283);
+                            scalar(ui, crate::i18n::tr("Pitch (rad)"), &mut config.camera.pitch_radians, 0.01, -1.5..=1.5);
+                            scalar(ui, crate::i18n::tr("Distance (mm)"), &mut config.camera.distance_mm, 1.0, 1.0..=100_000.0);
+                            let (cmin, cmax) = (config.camera.min_distance_mm, config.camera.max_distance_mm);
+                            scalar(ui, crate::i18n::tr("Minimum distance"), &mut config.camera.min_distance_mm, 1.0, 1.0..=cmax.max(1.0));
+                            scalar(ui, crate::i18n::tr("Maximum distance"), &mut config.camera.max_distance_mm, 1.0, cmin.max(1.0)..=100_000.0);
+                            scalar(ui, crate::i18n::tr("Movement speed (m/s)"), &mut config.camera.movement_speed_mps, 0.01, 0.001..=10.0);
                         });
 
-                    egui::CollapsingHeader::new("Transport and time")
+                    egui::CollapsingHeader::new(crate::i18n::tr("Transport and time"))
                         .default_open(false)
                         .show(ui, |ui| {
-                            ui.add(egui::DragValue::new(&mut config.simulation.ray_count).speed(1024).prefix("Packets / emitter "));
-                            ui.add(egui::DragValue::new(&mut config.simulation.max_steps).speed(8).prefix("Max segments / packet "));
-                            scalar(ui, "Step length (mm)", &mut config.simulation.step_mm, 0.05, 0.01..=10.0);
-                            scalar(ui, "Timeline rate (µs/s)", &mut config.simulation.timeline_rate_us_per_second, 1.0, 0.1..=10_000.0);
-                            scalar(ui, "Time-bin width (µs)", &mut config.simulation.energy_time_bin_us, 1.0, 0.1..=10_000.0);
-                            ui.add(egui::DragValue::new(&mut config.simulation.energy_time_bins).speed(1).prefix("Time bins "));
+                            ui.add(egui::DragValue::new(&mut config.simulation.ray_count).speed(1024).range(1..=100_000_000u32).prefix(crate::i18n::tr("Packets / emitter ")));
+                            ui.add(egui::DragValue::new(&mut config.simulation.max_steps).speed(8).range(1..=100_000u32).prefix(crate::i18n::tr("Max segments / packet ")));
+                            scalar(ui, crate::i18n::tr("Step length (mm)"), &mut config.simulation.step_mm, 0.05, 0.01..=voxel.min(10.0));
+                            scalar(ui, crate::i18n::tr("Timeline rate (µs/s)"), &mut config.simulation.timeline_rate_us_per_second, 1.0, 0.1..=10_000.0);
+                            scalar(ui, crate::i18n::tr("Time-bin width (µs)"), &mut config.simulation.energy_time_bin_us, 1.0, 0.1..=10_000.0);
+                            ui.add(egui::DragValue::new(&mut config.simulation.energy_time_bins).speed(1).range(1..=100_000u32).prefix(crate::i18n::tr("Time bins ")));
                         });
 
-                    egui::CollapsingHeader::new("Visualization")
+                    egui::CollapsingHeader::new(crate::i18n::tr("Visualization"))
                         .default_open(false)
                         .show(ui, |ui| {
-                            scalar(ui, "Shell thickness (mm)", &mut config.visualization.wave_shell_thickness_mm, 0.1, 0.1..=20.0);
-                            scalar(ui, "Air energy gain", &mut config.visualization.air_wave_gain, 10.0, 0.0..=100_000.0);
-                            scalar(ui, "Material energy gain", &mut config.visualization.felt_energy_gain, 10.0, 0.0..=100_000.0);
-                            scalar(ui, "Source glow", &mut config.visualization.source_glow_gain, 0.05, 0.0..=10.0);
-                            scalar(ui, "Material base opacity multiplier", &mut config.visualization.felt_base_opacity_multiplier, 0.05, 0.0..=10.0);
-                            scalar(ui, "Visual fade (ms)", &mut config.visualization.voxel_fade_ms, 0.001, 0.001..=10.0);
-                            scalar(ui, "Material max opacity", &mut config.visualization.felt_energy_max_opacity, 0.005, 0.0..=1.0);
-                            scalar(ui, "Air max opacity", &mut config.visualization.air_wave_max_opacity, 0.005, 0.0..=1.0);
+                            scalar(ui, crate::i18n::tr("Shell thickness (mm)"), &mut config.visualization.wave_shell_thickness_mm, 0.1, 0.1..=20.0);
+                            scalar(ui, crate::i18n::tr("Air energy gain"), &mut config.visualization.air_wave_gain, 10.0, 0.0..=100_000.0);
+                            scalar(ui, crate::i18n::tr("Material energy gain"), &mut config.visualization.felt_energy_gain, 10.0, 0.0..=100_000.0);
+                            scalar(ui, crate::i18n::tr("Source glow"), &mut config.visualization.source_glow_gain, 0.05, 0.0..=10.0);
+                            scalar(ui, crate::i18n::tr("Material base opacity multiplier"), &mut config.visualization.felt_base_opacity_multiplier, 0.05, 0.0..=10.0);
+                            scalar(ui, crate::i18n::tr("Visual fade (ms)"), &mut config.visualization.voxel_fade_ms, 0.001, 0.001..=10.0);
+                            scalar(ui, crate::i18n::tr("Material max opacity"), &mut config.visualization.felt_energy_max_opacity, 0.005, 0.0..=1.0);
+                            scalar(ui, crate::i18n::tr("Air max opacity"), &mut config.visualization.air_wave_max_opacity, 0.005, 0.0..=1.0);
                             ui.color_edit_button_rgb(&mut config.visualization.energy_hot_color);
                         });
 
-                    egui::CollapsingHeader::new("Rendering")
+                    egui::CollapsingHeader::new(crate::i18n::tr("Rendering"))
                         .default_open(false)
                         .show(ui, |ui| {
-                            scalar(ui, "Resolution scale", &mut config.render.resolution_scale, 0.01, 0.1..=1.0);
-                            ui.add(egui::DragValue::new(&mut config.render.max_width).speed(8).prefix("Max width "));
-                            ui.add(egui::DragValue::new(&mut config.render.max_height).speed(8).prefix("Max height "));
-                            ui.add(egui::Slider::new(&mut config.render.target_fps, 5..=60).text("FPS cap"));
-                            ui.checkbox(&mut config.render.pause_when_unfocused, "Pause on focus loss");
+                            scalar(ui, crate::i18n::tr("Resolution scale"), &mut config.render.resolution_scale, 0.01, 0.1..=1.0);
+                            ui.add(egui::DragValue::new(&mut config.render.max_width).speed(8).range(64..=16_384u32).prefix(crate::i18n::tr("Max width ")));
+                            ui.add(egui::DragValue::new(&mut config.render.max_height).speed(8).range(64..=16_384u32).prefix(crate::i18n::tr("Max height ")));
+                            ui.add(egui::Slider::new(&mut config.render.target_fps, 5..=60).text(crate::i18n::tr("FPS cap")));
+                            ui.checkbox(&mut config.render.pause_when_unfocused, crate::i18n::tr("Pause on focus loss"));
                         });
 
                     ui.separator();
                     ui.horizontal(|ui| {
-                        if ui.button("Apply & rebuild").clicked() {
+                        if ui.button(crate::i18n::tr("Apply & rebuild")).clicked() {
                             action = UiAction::Apply;
                         }
-                        if ui.button("Save val.toml").clicked() {
+                        if ui.button(crate::i18n::tr("Save val.toml")).clicked() {
                             action = UiAction::Save;
                         }
                     });
@@ -798,12 +847,12 @@ pub fn draw(
                         ui.label(status);
                     }
                     ui.add_space(4.0);
-                    egui::CollapsingHeader::new("Presets & macros")
+                    egui::CollapsingHeader::new(crate::i18n::tr("Presets & macros"))
                         .default_open(true)
                         .show(ui, |ui| {
                             ui.horizontal(|ui| {
                                 ui.text_edit_singleline(&mut state.preset_name);
-                                if ui.button("Save as preset").clicked() {
+                                if ui.button(crate::i18n::tr("Save as preset")).clicked() {
                                     let name = if state.preset_name.trim().is_empty() {
                                         state.selected_preset.clone().unwrap_or_default()
                                     } else {
@@ -811,22 +860,18 @@ pub fn draw(
                                     };
                                     state.preset_request = Some(PresetRequest::Save(name));
                                 }
-                                if ui.button("Refresh").clicked() {
+                                if ui.button(crate::i18n::tr("Refresh")).clicked() {
                                     state.preset_request = Some(PresetRequest::Refresh);
                                 }
                             });
-                            ui.checkbox(&mut state.preset_auto_apply, "Apply & rebuild immediately on load");
-                            for name in state.presets.clone() {
-                                let selected = state.selected_preset.as_deref() == Some(name.as_str());
-                                if ui.selectable_label(selected, name.as_str()).clicked() {
-                                    state.preset_request = Some(PresetRequest::Load(name));
-                                }
-                            }
-                            ui.small("Presets are TOML files in configs/. Loading replaces the draft; unsaved edits are discarded.");
+                            ui.checkbox(&mut state.preset_auto_apply, crate::i18n::tr("Apply & rebuild immediately on load"));
+                            ui.small(crate::i18n::tr("Presets are TOML files in configs/. Loading replaces the draft; unsaved edits are discarded."));
                         });
-                    ui.small("Apply rebuilds the material field and precomputed GPU transport history. Save writes the current draft to val.toml.");
+                    ui.small(crate::i18n::tr("Apply rebuilds the material field and precomputed GPU transport history. Save writes the current draft to val.toml."));
                 });
         });
+
+    }
 
     // 4) Timeline and 5) diagnostics/status dock.
     egui::TopBottomPanel::bottom("val_timeline_diagnostics")
@@ -835,7 +880,7 @@ pub fn draw(
         .min_height(105.0)
         .show(ctx, |ui| {
             ui.horizontal(|ui| {
-                ui.heading("Timeline");
+                ui.heading(crate::i18n::tr("Timeline"));
                 ui.separator();
                 if ui
                     .button(if playback.paused {
@@ -847,22 +892,22 @@ pub fn draw(
                 {
                     playback.toggle_pause();
                 }
-                if ui.button("Reset").clicked() {
+                if ui.button(crate::i18n::tr("Reset")).clicked() {
                     playback.reset();
                 }
-                ui.add(egui::Slider::new(&mut playback.speed, 0.05..=16.0).text("Speed"));
+                ui.add(egui::Slider::new(&mut playback.speed, 0.05..=16.0).text(crate::i18n::tr("Speed")));
                 ui.add(
                     egui::Slider::new(&mut playback.frequency_hz, 1.0..=200_000.0)
                         .logarithmic(true)
-                        .text("Frequency (Hz)"),
+                        .text(crate::i18n::tr("Frequency (Hz)")),
                 );
             });
             let history_end =
                 config.simulation.energy_time_bin_us * config.simulation.energy_time_bins as f32;
-            ui.add(egui::Slider::new(&mut playback.time_us, 0.0..=history_end).text("Time (µs)"));
+            ui.add(egui::Slider::new(&mut playback.time_us, 0.0..=history_end).text(crate::i18n::tr("Time (µs)")));
             ui.separator();
             ui.horizontal_wrapped(|ui| {
-                ui.strong("Diagnostics");
+                ui.strong(crate::i18n::tr("Diagnostics"));
                 ui.label(format!(
                     "{}",
                     if playback.paused { "Paused" } else { "Playing" }
@@ -876,41 +921,70 @@ pub fn draw(
             });
         });
 
-    // Draw scene-space previews in the central viewport. The three tabs are a
-    // presentation shell: Paths and WaveField map to existing renderer features;
-    // MaterialInterior is intentionally marked as not yet backed by a renderer.
+    // Draw scene-space previews in the central viewport. The two tabs
+    // (Paths and WaveField) map to existing renderer features.
     egui::CentralPanel::default()
         .frame(egui::Frame::none())
         .show(ctx, |ui| {
-            ui.horizontal(|ui| {
-                ui.strong("Viewport");
+            ui.horizontal_wrapped(|ui| {
+                ui.strong(crate::i18n::tr("Viewport"));
                 ui.separator();
-                ui.selectable_value(&mut state.viewport_mode, ViewportMode::Paths, "1  Packet paths");
-                ui.selectable_value(&mut state.viewport_mode, ViewportMode::WaveField, "2  Wave field");
-                ui.selectable_value(&mut state.viewport_mode, ViewportMode::MaterialInterior, "3  Inside material");
+                ui.selectable_value(&mut state.viewport_mode, ViewportMode::Paths, crate::i18n::tr("1  Packet paths"));
+                ui.selectable_value(&mut state.viewport_mode, ViewportMode::WaveField, crate::i18n::tr("2  Wave field"));
                 ui.separator();
                 match state.viewport_mode {
                     ViewportMode::WaveField => {
-                        ui.add(egui::Slider::new(&mut state.wave_opacity, 0.05..=8.0).logarithmic(true).text("Wave opacity"));
-                        ui.add(egui::Slider::new(&mut state.wave_gain, 0.05..=50.0).logarithmic(true).text("Wave gain"));
-                        if ui.small_button("Reset").clicked() {
+                        ui.add(egui::Slider::new(&mut state.wave_opacity, 0.05..=8.0).logarithmic(true).text(crate::i18n::tr("Wave opacity")));
+                        ui.add(egui::Slider::new(&mut state.wave_gain, 0.05..=50.0).logarithmic(true).text(crate::i18n::tr("Wave gain")));
+                        if ui.small_button(crate::i18n::tr("Reset")).clicked() {
                             state.wave_opacity = 1.0;
                             state.wave_gain = 1.0;
                         }
                     }
                     ViewportMode::Paths => {
-                        ui.add(egui::Slider::new(&mut state.ray_opacity, 0.02..=10.0).logarithmic(true).text("Ray opacity"));
+                        ui.add(egui::Slider::new(&mut state.ray_opacity, 0.02..=10.0).logarithmic(true).text(crate::i18n::tr("Ray opacity")));
                     }
-                    _ => {}
                 }
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    ui.label("Perspective · 3D");
-                });
+                ui.weak(crate::i18n::tr("Perspective · 3D"));
             });
             ui.separator();
             state.debug_show_rays = state.viewport_mode == ViewportMode::Paths;
-            if state.viewport_mode == ViewportMode::MaterialInterior {
-                ui.colored_label(Color32::from_rgb(235, 190, 95), "Material interior view: UI tab is prepared; dedicated material-volume rendering is not implemented yet.");
+            if state.viewport_mode == ViewportMode::WaveField {
+                ui.horizontal(|ui| {
+                    ui.label(crate::i18n::tr("Slice"));
+                    egui::ComboBox::from_id_source("slice_mode")
+                        .selected_text(state.slice_mode.label())
+                        .show_ui(ui, |ui| {
+                            for mode in SliceMode::ALL {
+                                ui.selectable_value(&mut state.slice_mode, mode, mode.label());
+                            }
+                        });
+                    if state.slice_mode != SliceMode::Off {
+                        egui::ComboBox::from_id_source("slice_axis")
+                            .selected_text(crate::i18n::tr(["Normal X", "Normal Y", "Normal Z"][state.slice_axis.min(2)]))
+                            .show_ui(ui, |ui| {
+                                for (index, label) in ["Normal X", "Normal Y", "Normal Z"].iter().enumerate() {
+                                    ui.selectable_value(&mut state.slice_axis, index, crate::i18n::tr(label));
+                                }
+                            });
+                        let axis_max = config.world.dimensions_mm[state.slice_axis.min(2)];
+                        if state.slice_pos_mm < 0.0 {
+                            state.slice_pos_mm = axis_max * 0.5;
+                        }
+                        state.slice_pos_mm = state.slice_pos_mm.min(axis_max);
+                        ui.add(egui::Slider::new(&mut state.slice_pos_mm, 0.0..=axis_max).text(crate::i18n::tr("Position (mm)")));
+                        if state.slice_mode == SliceMode::Slab {
+                            ui.add(egui::Slider::new(&mut state.slice_thickness_vox, 1.0..=16.0).text(crate::i18n::tr("Thickness (voxels)")));
+                        }
+                        if ui
+                            .button("Align camera")
+                            .on_hover_text(crate::i18n::tr("Look straight along the slice normal. Normal Z or Y shows the thin side of a slab that is thin along X."))
+                            .clicked()
+                        {
+                            state.slice_align_requested = true;
+                        }
+                    }
+                });
             }
             let viewport = ui.available_rect_before_wrap();
             state.viewport_rect = Some(viewport);
@@ -1311,7 +1385,7 @@ fn draw_scene_preview(
 
 fn draw_packet_listener_capture(ui: &mut egui::Ui, results: &[EmitterListenerResult]) {
     if results.is_empty() {
-        ui.small("No packet listener captures available. Configure an emitter and rebuild the transport solve.");
+        ui.small(crate::i18n::tr("No packet listener captures available. Configure an emitter and rebuild the transport solve."));
         return;
     }
     for result in results {
@@ -1333,7 +1407,7 @@ fn draw_packet_listener_capture(ui: &mut egui::Ui, results: &[EmitterListenerRes
 }
 
 fn draw_listener_spectrum(ui: &mut egui::Ui, capture: &crate::spectral::ListenerCapture) {
-    ui.label("Listener transmission versus frequency (dB)");
+    ui.label(crate::i18n::tr("Listener transmission versus frequency (dB)"));
     let desired = Vec2::new(ui.available_width().max(160.0), 132.0);
     let (rect, _) = ui.allocate_exact_size(desired, egui::Sense::hover());
     let painter = ui.painter_at(rect);
@@ -1365,10 +1439,10 @@ fn draw_listener_spectrum(ui: &mut egui::Ui, capture: &crate::spectral::Listener
             painter.add(egui::Shape::line(points, Stroke::new(1.7f32, Color32::from_rgb(115, 215, 255))));
         }
     }
-    ui.small("0 dB = unchanged power; -80 dB = near silence");
+    ui.small(crate::i18n::tr("0 dB = unchanged power; -80 dB = near silence"));
 
     ui.add_space(5.0);
-    ui.label("Input, received and lost spectral power (relative scale)");
+    ui.label(crate::i18n::tr("Input, received and lost spectral power (relative scale)"));
     let (power_rect, _) = ui.allocate_exact_size(desired, egui::Sense::hover());
     let power_painter = ui.painter_at(power_rect);
     power_painter.rect_filled(power_rect, 3.0, Color32::from_rgb(18, 23, 31));
@@ -1420,7 +1494,7 @@ fn draw_listener_spectrum(ui: &mut egui::Ui, capture: &crate::spectral::Listener
         ui.colored_label(Color32::from_rgb(105, 220, 160), "Received");
         ui.colored_label(Color32::from_rgb(255, 112, 112), "Lost");
     });
-    ui.small("Power curves use a logarithmic dB scale relative to the strongest input bin.");
+    ui.small(crate::i18n::tr("Power curves use a logarithmic dB scale relative to the strongest input bin."));
 }
 
 
@@ -1447,15 +1521,25 @@ fn scalar(
     range: std::ops::RangeInclusive<f32>,
 ) {
     ui.horizontal(|ui| {
-        ui.label(label);
-        ui.add(egui::DragValue::new(value).speed(speed).range(range));
+        ui.label(crate::i18n::tr(label));
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            ui.add(egui::DragValue::new(value).speed(speed).range(range));
+        });
     });
 }
 
-fn vec3_drag(ui: &mut egui::Ui, label: &str, value: &mut f32, speed: f64) {
+/// X/Y/Z drag values in one row, clamped per axis; optional snap to a grid on release.
+fn vec3_row(ui: &mut egui::Ui, v: &mut [f32; 3], speed: f64, min: [f32; 3], max: [f32; 3], snap: Option<f32>) {
     ui.horizontal(|ui| {
-        ui.label(label);
-        ui.add(egui::DragValue::new(value).speed(speed));
+        for (i, name) in ["X ", "Y ", "Z "].iter().enumerate() {
+            let hi = max[i].max(min[i]);
+            let r = ui.add(egui::DragValue::new(&mut v[i]).speed(speed).range(min[i]..=hi).prefix(*name));
+            if let Some(g) = snap {
+                if g > 0.0 && (r.lost_focus() || r.drag_stopped()) {
+                    v[i] = ((v[i] / g).round() * g).clamp(min[i], hi);
+                }
+            }
+        }
     });
 }
 

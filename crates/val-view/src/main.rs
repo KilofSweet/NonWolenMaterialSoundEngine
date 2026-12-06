@@ -4,6 +4,7 @@ mod audio_workbench;
 mod camera;
 mod presets;
 mod results;
+mod i18n;
 mod renderer;
 mod shaders;
 mod state;
@@ -214,6 +215,7 @@ fn cursor_over_scene_viewport(
 }
 
 fn main() {
+    i18n::load();
     let mut config = AppConfig::load_or_default("val.toml");
     let world_dims = config.validate().unwrap_or_else(|error| {
         eprintln!("VAL configuration error: {error}");
@@ -283,6 +285,7 @@ fn main() {
     audio_workbench.ensure_default_paths();
     let mut status = String::from("Ready · edit parameters, then Apply & rebuild");
     let mut egui_context = egui::Context::default();
+    let mut font_epoch = false;
     let mut egui_state = egui_winit::State::new(
         egui_context.clone(),
         egui::ViewportId::ROOT,
@@ -471,7 +474,14 @@ fn main() {
                             &packet_listener_results,
                         );
                     });
+                    let egui_wants_repaint = full_output
+                        .viewport_output
+                        .get(&egui::ViewportId::ROOT)
+                        .map_or(false, |v| v.repaint_delay.is_zero());
                     egui_state.handle_platform_output(&window, full_output.platform_output);
+                    if egui_wants_repaint {
+                        window.request_redraw();
+                    }
 
                     if let Some(request) = ui_state.preset_request.take() {
                         use crate::presets::{self, PresetRequest};
@@ -579,6 +589,32 @@ fn main() {
                             }
                             window.request_redraw();
                         }
+                    }
+
+                    if ui_state.slice_align_requested {
+                        ui_state.slice_align_requested = false;
+                        let dims = config.world.dimensions_mm;
+                        let axis = ui_state.slice_axis.min(2);
+                        let mut target = [dims[0] * 0.0005, dims[1] * 0.0005, dims[2] * 0.0005];
+                        if ui_state.slice_pos_mm >= 0.0 {
+                            target[axis] = ui_state.slice_pos_mm * 0.001;
+                        }
+                        camera.target = glam::Vec3::new(target[0], target[1], target[2]);
+                        match axis {
+                            0 => {
+                                camera.yaw = std::f32::consts::FRAC_PI_2;
+                                camera.pitch = 0.0;
+                            }
+                            1 => {
+                                camera.yaw = 0.0;
+                                camera.pitch = 1.5;
+                            }
+                            _ => {
+                                camera.yaw = 0.0;
+                                camera.pitch = 0.0;
+                            }
+                        }
+                        window.request_redraw();
                     }
 
                     if ui_state.audio_load_requested {
@@ -786,30 +822,25 @@ fn main() {
                                     drop(renderer.take());
                                     renderer = Some(Renderer::new(window.clone(), &new_medium, &draft));
                                     drop(new_medium);
-                                    // The new egui-wgpu renderer has an empty managed texture store.
-                                    // Recreate the Context so its font atlas is uploaded again, while
-                                    // carrying over Memory to preserve panel state, selection focus,
-                                    // scroll offsets, and other widget interaction state.
-                                    let preserved_memory = egui_context.memory(|memory| memory.clone());
-                                    egui_context = egui::Context::default();
+                                    // The new egui-wgpu renderer has an empty texture store. Keep the
+                                    // same egui Context (so window/area/layer state survives every
+                                    // rebuild, including back-to-back batch runs) and force the font
+                                    // atlas to be re-emitted in full by changing the font definitions
+                                    // (set_fonts ignores identical definitions).
+                                    font_epoch = !font_epoch;
+                                    let mut fonts = egui::FontDefinitions::default();
+                                    fonts.families.insert(
+                                        egui::FontFamily::Name(if font_epoch { "reupload_a" } else { "reupload_b" }.into()),
+                                        vec!["Ubuntu-Light".to_owned()],
+                                    );
+                                    egui_context.set_fonts(fonts);
                                     egui_context.memory_mut(|memory| {
-                                        *memory = preserved_memory;
-                                        // An editor TextEdit may have held focus
-                                        // when Apply was clicked. Do not carry
-                                        // that keyboard capture into the new UI
-                                        // integration or it will swallow WASD.
+                                        // Do not carry text-edit keyboard capture across the rebuild.
                                         if let Some(focused) = memory.focused() {
                                             memory.surrender_focus(focused);
                                         }
                                         memory.stop_text_input();
                                     });
-                                    egui_state = egui_winit::State::new(
-                                        egui_context.clone(),
-                                        egui::ViewportId::ROOT,
-                                        window.as_ref(),
-                                        Some(window.scale_factor() as f32),
-                                        None,
-                                    );
                                     egui_context_reset = true;
                                     config = draft.clone();
                                     if ui_state.results.auto_record || ui_state.results.batch_active {
@@ -862,6 +893,7 @@ fn main() {
                         &config,
                     );
                     play.history_counts[3] = ui_state.show_all_emitters as u32;
+                    play.slice = ui_state.slice_uniform(config.world.voxel_size_mm);
                     // Live wave-field scaling: gain scales energy->intensity response,
                     // opacity scales the alpha ceilings. No transport rebuild needed.
                     play.visual[0] *= ui_state.wave_gain;

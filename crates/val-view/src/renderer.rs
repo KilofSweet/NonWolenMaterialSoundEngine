@@ -94,6 +94,8 @@ pub struct PlayUniform {
     pub history_counts: [u32; 4],
     /// Emitter frequencies (Hz) for up to 16 emitters; wave colour is derived from these per channel.
     pub emitter_freqs: [[f32; 4]; 4],
+    /// x = mode (0 off, 1 thin slab, 2 cut half), y = axis, z = plane position (m), w = slab half-thickness (m).
+    pub slice: [f32; 4],
 }
 
 impl PlayUniform {
@@ -150,6 +152,7 @@ impl PlayUniform {
                 }
                 table
             },
+            slice: [0.0; 4],
         }
     }
 }
@@ -1386,7 +1389,8 @@ mod uniform_layout_tests {
 
     #[test]
     fn playback_uniform_matches_sixteen_byte_wgsl_lanes() {
-        assert_eq!(std::mem::size_of::<PlayUniform>(), 112);
+        // 112 base bytes + 64 (emitter_freqs: 4 x vec4) + 16 (slice: vec4) = 192.
+        assert_eq!(std::mem::size_of::<PlayUniform>(), 192);
     }
 }
 

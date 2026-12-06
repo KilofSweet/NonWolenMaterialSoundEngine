@@ -21,6 +21,8 @@ struct Play {
     history: vec4<f32>, // x = bin width us, z = inverse fixed-point scale, w = max felt alpha
     visual2: vec4<f32>, // xyz = energy hot color (linear RGB), w = max air-wave alpha
     history_counts: vec4<u32>, // x = exact number of time bins
+    emitter_freqs: array<vec4<f32>, 4>,
+    slice: vec4<f32>, // x = mode (0 off, 1 thin slab, 2 cut half), y = axis, z = plane position (m), w = slab half-thickness (m)
 };
 struct MaterialBounds {
     min: vec4<u32>,
@@ -87,6 +89,34 @@ fn is_inside_material(position: vec3<f32>) -> bool {
         }
     }
     return false;
+}
+
+// Restrict a ray interval [t0, t1] to the slice region. Slab keeps |c - plane| <= half;
+// cut removes the half-space that contains the camera so the far half shows its cut face.
+fn slice_clip(ro: vec3<f32>, rd: vec3<f32>, t0: f32, t1: f32) -> vec2<f32> {
+    let mode = play.slice.x;
+    if (mode < 0.5) { return vec2<f32>(t0, t1); }
+    let axis = i32(play.slice.y + 0.5);
+    let plane = play.slice.z;
+    var lo = -1.0e30;
+    var hi = 1.0e30;
+    if (mode < 1.5) {
+        lo = plane - play.slice.w;
+        hi = plane + play.slice.w;
+    } else if (ro[axis] < plane) {
+        lo = plane;
+    } else {
+        hi = plane;
+    }
+    let o = ro[axis];
+    let d = rd[axis];
+    if (abs(d) < 1.0e-7) {
+        if (o < lo || o > hi) { return vec2<f32>(1.0, 0.0); }
+        return vec2<f32>(t0, t1);
+    }
+    let ta = (lo - o) / d;
+    let tb = (hi - o) / d;
+    return vec2<f32>(max(t0, min(ta, tb)), min(t1, max(ta, tb)));
 }
 
 fn air_chroma_at(position: vec3<f32>) -> vec3<f32> {
@@ -161,8 +191,11 @@ fn fs(@builtin(position) frag_coord: vec4<f32>) -> @location(0) vec4<f32> {
     // have crossed its entry/exit interfaces and deposited energy in those cells.
     let world_max = vec3<f32>(dim.dims.xyz) * voxel_size;
     let world_hit = ray_box(cam.pos.xyz, ray_dir, vec3<f32>(0.0), world_max);
-    let air_enter = max(world_hit.x, 0.0);
-    let air_exit = world_hit.y;
+    let air_clip = slice_clip(cam.pos.xyz, ray_dir, max(world_hit.x, 0.0), world_hit.y);
+    let air_enter = air_clip.x;
+    let air_exit = air_clip.y;
+    // A thin slab holds only a few samples per ray, so boost opacity to keep it readable.
+    let slice_boost = select(1.0, 8.0, play.slice.x > 0.5 && play.slice.x < 1.5);
     if (play.t_us > 0.0 && air_exit > air_enter) {
         let air_span = air_exit - air_enter;
         let air_step = min(max(max(air_span / 96.0, voxel_size), play.shell_thickness_m), air_span);
@@ -176,7 +209,8 @@ fn fs(@builtin(position) frag_coord: vec4<f32>) -> @location(0) vec4<f32> {
                 // air_wave_gain is the direct response scale for relative packet energy.
                 let intensity = 1.0 - exp(-energy * play.visual.x);
                 if (intensity > 0.001) {
-                    let air_alpha = clamp(intensity * play.visual2.w, 0.0, play.visual2.w);
+                    let air_cap = min(play.visual2.w * slice_boost, 0.95);
+                    let air_alpha = clamp(intensity * play.visual2.w * slice_boost, 0.0, air_cap);
                     // Colour comes from the emitters' own frequencies; fall back to the global hue.
                     let cell_chroma = air_chroma_at(p);
                     let wave_col = select(air_wave_col, cell_chroma, dot(cell_chroma, cell_chroma) > 1e-6);
@@ -203,7 +237,8 @@ fn fs(@builtin(position) frag_coord: vec4<f32>) -> @location(0) vec4<f32> {
                 let bounds = material_bounds[candidate];
                 let lo = vec3<f32>(bounds.min.xyz) * voxel_size;
                 let hi = vec3<f32>(bounds.max.xyz) * voxel_size;
-                let hit = ray_box(cam.pos.xyz, ray_dir, lo, hi);
+                let raw_hit = ray_box(cam.pos.xyz, ray_dir, lo, hi);
+                let hit = slice_clip(cam.pos.xyz, ray_dir, raw_hit.x, raw_hit.y);
                 if (hit.y > hit.x && hit.x < nearest_enter) {
                     nearest_index = candidate;
                     nearest_enter = hit.x;
@@ -297,7 +332,7 @@ fn fs(@builtin(position) frag_coord: vec4<f32>) -> @location(0) vec4<f32> {
                 hot
             );
             let maximum_energy_alpha = clamp(play.history.w, base_alpha, 0.95);
-            let energy_alpha = mix(base_alpha, maximum_energy_alpha, response);
+            let energy_alpha = min(mix(base_alpha, maximum_energy_alpha, response) * slice_boost, 0.95);
             color += energy_color * energy_alpha * local_transmittance;
             local_transmittance *= 1.0 - energy_alpha;
 

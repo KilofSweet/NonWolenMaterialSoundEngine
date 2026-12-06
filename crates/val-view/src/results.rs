@@ -161,6 +161,9 @@ pub struct ResultsState {
     pub batch_errors: Vec<String>,
     pub run_batch_requested: bool,
     pub cancel_requested: bool,
+    /// Export only runs whose checkbox is on (otherwise every stored run).
+    pub export_visible_only: bool,
+    pub export_status: String,
 }
 
 impl Default for ResultsState {
@@ -180,6 +183,8 @@ impl Default for ResultsState {
             batch_errors: Vec::new(),
             run_batch_requested: false,
             cancel_requested: false,
+            export_visible_only: true,
+            export_status: String::new(),
         }
     }
 }
@@ -272,6 +277,51 @@ pub fn draw_window(ctx: &egui::Context, state: &mut ResultsState, presets: &[Str
                 if let Some(index) = remove {
                     state.log.runs.remove(index);
                 }
+
+                ui.add_space(8.0);
+                egui::CollapsingHeader::new("Export")
+                    .default_open(true)
+                    .show(ui, |ui| {
+                        ui.checkbox(&mut state.export_visible_only, "Visible runs only");
+                        let mut requested: Vec<ExportKind> = Vec::new();
+                        ui.horizontal_wrapped(|ui| {
+                            if ui.button("CSV (long)").on_hover_text("One row per run and emitter, all metrics").clicked() {
+                                requested.push(ExportKind::CsvLong);
+                            }
+                            if ui.button("CSV (wide)").on_hover_text("Frequency rows x run columns, current metric").clicked() {
+                                requested.push(ExportKind::CsvWide);
+                            }
+                            if ui.button("JSON").clicked() {
+                                requested.push(ExportKind::Json);
+                            }
+                            if ui.button("SVG graph").clicked() {
+                                requested.push(ExportKind::Svg);
+                            }
+                            if ui.button("All").clicked() {
+                                requested.extend([ExportKind::CsvLong, ExportKind::CsvWide, ExportKind::Json, ExportKind::Svg]);
+                            }
+                        });
+                        if !requested.is_empty() {
+                            let mut written = Vec::new();
+                            let mut failure = None;
+                            for kind in requested {
+                                match export(state, kind) {
+                                    Ok(path) => written.push(path.display().to_string()),
+                                    Err(error) => {
+                                        failure = Some(error);
+                                        break;
+                                    }
+                                }
+                            }
+                            state.export_status = match failure {
+                                Some(error) => format!("Export failed: {error}"),
+                                None => format!("Wrote {}", written.join(", ")),
+                            };
+                        }
+                        if !state.export_status.is_empty() {
+                            ui.small(state.export_status.as_str());
+                        }
+                    });
 
                 ui.add_space(8.0);
                 egui::CollapsingHeader::new("Batch run across presets")
@@ -429,6 +479,280 @@ fn plot(ui: &mut egui::Ui, state: &ResultsState) {
     }
 }
 
+// ---------------------------------------------------------------------------
+// Export
+// ---------------------------------------------------------------------------
+
+pub const EXPORT_DIR: &str = "exports";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ExportKind {
+    CsvLong,
+    CsvWide,
+    Json,
+    Svg,
+}
+
+impl ExportKind {
+    pub fn extension(self) -> &'static str {
+        match self {
+            ExportKind::CsvLong => "csv",
+            ExportKind::CsvWide => "csv",
+            ExportKind::Json => "json",
+            ExportKind::Svg => "svg",
+        }
+    }
+
+    fn suffix(self) -> &'static str {
+        match self {
+            ExportKind::CsvLong => "long",
+            ExportKind::CsvWide => "wide",
+            ExportKind::Json => "runs",
+            ExportKind::Svg => "graph",
+        }
+    }
+}
+
+fn selected_runs(log: &RunLog, visible_only: bool) -> Vec<&RunRecord> {
+    log.runs.iter().filter(|run| !visible_only || run.visible).collect()
+}
+
+fn csv_field(text: &str) -> String {
+    format!("\"{}\"", text.replace('"', "\"\""))
+}
+
+/// One row per run and emitter, all metrics included.
+pub fn to_csv_long(runs: &[&RunRecord]) -> String {
+    let mut out = String::from(
+        "run_id,label,preset,detail,emitter,frequency_hz,emitted_power,received_power,lost_power,transmission_percent,insertion_loss_db\n",
+    );
+    for run in runs {
+        for p in &run.points {
+            let loss = p.insertion_loss_db().map(|v| format!("{v:.6}")).unwrap_or_default();
+            out.push_str(&format!(
+                "{},{},{},{},{},{:.3},{:.9},{:.9},{:.9},{:.6},{}\n",
+                run.id,
+                csv_field(&run.label),
+                csv_field(run.preset.as_deref().unwrap_or("")),
+                csv_field(&run.detail),
+                csv_field(&p.emitter),
+                p.frequency_hz,
+                p.emitted,
+                p.received,
+                (p.emitted - p.received).max(0.0),
+                p.transmission_percent(),
+                loss,
+            ));
+        }
+    }
+    out
+}
+
+/// One row per frequency, one column per run, for a single metric (ready for spreadsheet charts).
+pub fn to_csv_wide(runs: &[&RunRecord], metric: Metric) -> String {
+    use std::collections::BTreeMap;
+    let mut rows: BTreeMap<i64, Vec<Option<f32>>> = BTreeMap::new();
+    for (column, run) in runs.iter().enumerate() {
+        for (f, v, _) in series(run, metric) {
+            let row = rows.entry((f * 1000.0).round() as i64).or_insert_with(|| vec![None; runs.len()]);
+            row[column] = Some(v);
+        }
+    }
+    let mut out = String::from("frequency_hz");
+    for run in runs {
+        out.push(',');
+        out.push_str(&csv_field(&format!("{} [{}]", run.label, metric.label())));
+    }
+    out.push('\n');
+    for (key, values) in rows {
+        out.push_str(&format!("{:.3}", key as f64 / 1000.0));
+        for v in values {
+            out.push(',');
+            if let Some(v) = v {
+                out.push_str(&format!("{v:.9}"));
+            }
+        }
+        out.push('\n');
+    }
+    out
+}
+
+fn json_string(text: &str) -> String {
+    let mut out = String::from("\"");
+    for c in text.chars() {
+        match c {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c if (c as u32) < 0x20 => out.push_str(&format!("\\u{:04x}", c as u32)),
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+    out
+}
+
+fn json_number(value: Option<f32>) -> String {
+    match value {
+        Some(v) if v.is_finite() => format!("{v}"),
+        _ => "null".into(),
+    }
+}
+
+pub fn to_json(runs: &[&RunRecord], exported_unix: u64) -> String {
+    let mut out = format!("{{\n  \"exported_unix\": {exported_unix},\n  \"runs\": [\n");
+    for (i, run) in runs.iter().enumerate() {
+        out.push_str(&format!(
+            "    {{\n      \"id\": {},\n      \"label\": {},\n      \"preset\": {},\n      \"detail\": {},\n      \"points\": [\n",
+            run.id,
+            json_string(&run.label),
+            run.preset.as_deref().map(json_string).unwrap_or_else(|| "null".into()),
+            json_string(&run.detail),
+        ));
+        for (j, p) in run.points.iter().enumerate() {
+            out.push_str(&format!(
+                "        {{\"emitter\": {}, \"frequency_hz\": {}, \"emitted_power\": {}, \"received_power\": {}, \"transmission_percent\": {}, \"insertion_loss_db\": {}}}{}\n",
+                json_string(&p.emitter),
+                json_number(Some(p.frequency_hz)),
+                json_number(Some(p.emitted)),
+                json_number(Some(p.received)),
+                json_number(Some(p.transmission_percent())),
+                json_number(p.insertion_loss_db()),
+                if j + 1 < run.points.len() { "," } else { "" },
+            ));
+        }
+        out.push_str(&format!("      ]\n    }}{}\n", if i + 1 < runs.len() { "," } else { "" }));
+    }
+    out.push_str("  ]\n}\n");
+    out
+}
+
+fn xml_escape(text: &str) -> String {
+    text.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;")
+}
+
+/// Standalone SVG of the comparison graph (white background, legend below) for reports.
+pub fn to_svg(runs: &[&RunRecord], metric: Metric, log_x: bool) -> String {
+    let data: Vec<(&RunRecord, Vec<(f32, f32, usize)>)> =
+        runs.iter().map(|run| (*run, series(run, metric))).filter(|(_, s)| !s.is_empty()).collect();
+    let (w, h) = (760.0f32, 400.0f32);
+    let legend_h = 20.0 * data.len() as f32 + 12.0;
+    let (left, top, right, bottom) = (70.0f32, 34.0f32, 20.0f32, 44.0f32);
+    let pw = w - left - right;
+    let ph = h - top - bottom;
+    let mut svg = format!(
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{w}\" height=\"{}\" viewBox=\"0 0 {w} {}\" font-family=\"sans-serif\" font-size=\"12\">\n<rect width=\"100%\" height=\"100%\" fill=\"#ffffff\"/>\n",
+        h + legend_h,
+        h + legend_h
+    );
+    svg.push_str(&format!("<text x=\"{left}\" y=\"20\" font-size=\"14\" fill=\"#222\">{}</text>\n", xml_escape(metric.label())));
+    if data.is_empty() {
+        svg.push_str("<text x=\"80\" y=\"120\" fill=\"#666\">No data</text>\n</svg>\n");
+        return svg;
+    }
+    let (mut fmin, mut fmax, mut ymin, mut ymax) = (f32::MAX, f32::MIN, 0.0f32, f32::MIN);
+    for (_, s) in &data {
+        for &(f, v, _) in s {
+            fmin = fmin.min(f.max(1.0));
+            fmax = fmax.max(f.max(1.0));
+            ymin = ymin.min(v);
+            ymax = ymax.max(v);
+        }
+    }
+    if fmax / fmin < 1.001 {
+        fmin *= 0.8;
+        fmax *= 1.25;
+    }
+    if ymax <= ymin {
+        ymax = ymin + 1.0;
+    }
+    ymax = ymin + (ymax - ymin) * 1.1;
+    let (x0, x1) = if log_x { (fmin.ln(), fmax.ln()) } else { (fmin, fmax) };
+    let pad = (x1 - x0) * 0.04;
+    let (x0, x1) = (x0 - pad, x1 + pad);
+    let px = |f: f32| -> f32 {
+        let fx = if log_x { f.max(1.0).ln() } else { f };
+        left + (fx - x0) / (x1 - x0) * pw
+    };
+    let py = |v: f32| -> f32 { top + ph - (v - ymin) / (ymax - ymin) * ph };
+
+    for i in 0..=4 {
+        let v = ymin + (ymax - ymin) * i as f32 / 4.0;
+        let y = py(v);
+        svg.push_str(&format!(
+            "<line x1=\"{left}\" y1=\"{y:.1}\" x2=\"{:.1}\" y2=\"{y:.1}\" stroke=\"#dddddd\"/>\n<text x=\"{:.1}\" y=\"{:.1}\" text-anchor=\"end\" fill=\"#444\">{v:.2}</text>\n",
+            left + pw,
+            left - 6.0,
+            y + 4.0
+        ));
+    }
+    let candidates = [50.0f32, 100.0, 200.0, 500.0, 1e3, 2e3, 5e3, 1e4, 2e4, 5e4, 1e5, 2e5];
+    let mut ticks: Vec<f32> = candidates.iter().copied().filter(|t| *t >= fmin && *t <= fmax).collect();
+    if ticks.len() < 2 {
+        ticks = vec![fmin, fmax];
+    }
+    for f in ticks {
+        let x = px(f);
+        svg.push_str(&format!(
+            "<line x1=\"{x:.1}\" y1=\"{top}\" x2=\"{x:.1}\" y2=\"{:.1}\" stroke=\"#eeeeee\"/>\n<text x=\"{x:.1}\" y=\"{:.1}\" text-anchor=\"middle\" fill=\"#444\">{}</text>\n",
+            top + ph,
+            top + ph + 16.0,
+            freq_label(f)
+        ));
+    }
+    svg.push_str(&format!(
+        "<text x=\"{:.1}\" y=\"{:.1}\" text-anchor=\"end\" fill=\"#444\">Hz</text>\n<rect x=\"{left}\" y=\"{top}\" width=\"{pw}\" height=\"{ph}\" fill=\"none\" stroke=\"#888\"/>\n",
+        left + pw,
+        top + ph + 34.0
+    ));
+    for (n, (run, s)) in data.iter().enumerate() {
+        let c = color_for(run.id);
+        let hex = format!("#{:02x}{:02x}{:02x}", c.r(), c.g(), c.b());
+        let pts: Vec<String> = s.iter().map(|&(f, v, _)| format!("{:.1},{:.1}", px(f), py(v))).collect();
+        if pts.len() > 1 {
+            svg.push_str(&format!("<polyline points=\"{}\" fill=\"none\" stroke=\"{hex}\" stroke-width=\"2\"/>\n", pts.join(" ")));
+        }
+        for &(f, v, _) in s {
+            svg.push_str(&format!("<circle cx=\"{:.1}\" cy=\"{:.1}\" r=\"3.5\" fill=\"{hex}\"/>\n", px(f), py(v)));
+        }
+        let ly = h + 8.0 + 20.0 * n as f32;
+        svg.push_str(&format!(
+            "<rect x=\"{left}\" y=\"{:.1}\" width=\"12\" height=\"12\" fill=\"{hex}\"/>\n<text x=\"{:.1}\" y=\"{:.1}\" fill=\"#222\">{} - {}</text>\n",
+            ly,
+            left + 20.0,
+            ly + 10.5,
+            xml_escape(&run.label),
+            xml_escape(&run.detail)
+        ));
+    }
+    svg.push_str("</svg>\n");
+    svg
+}
+
+/// Write one export into `exports/`; returns the file path.
+pub fn export(state: &ResultsState, kind: ExportKind) -> Result<std::path::PathBuf, String> {
+    let runs = selected_runs(&state.log, state.export_visible_only);
+    if runs.is_empty() {
+        return Err("no runs to export".into());
+    }
+    let unix = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let content = match kind {
+        ExportKind::CsvLong => to_csv_long(&runs),
+        ExportKind::CsvWide => to_csv_wide(&runs, state.metric),
+        ExportKind::Json => to_json(&runs, unix),
+        ExportKind::Svg => to_svg(&runs, state.metric, state.log_x),
+    };
+    std::fs::create_dir_all(EXPORT_DIR).map_err(|e| format!("cannot create {EXPORT_DIR}/: {e}"))?;
+    let path = std::path::Path::new(EXPORT_DIR).join(format!("val-results-{unix}-{}.{}", kind.suffix(), kind.extension()));
+    std::fs::write(&path, content).map_err(|e| format!("cannot write {}: {e}", path.display()))?;
+    Ok(path)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -467,5 +791,28 @@ mod tests {
         let text = describe(&AppConfig::default());
         assert!(text.contains("warm-felt 48mm"));
         assert!(text.contains("1 emitter(s)"));
+    }
+
+    #[test]
+    fn exports_are_well_formed() {
+        let run = RunRecord {
+            id: 7, label: "a \"b\"".into(), preset: Some("p".into()), detail: "d".into(), visible: true,
+            points: vec![point(1000.0, 1.0, 0.5), point(2000.0, 1.0, 0.0)],
+        };
+        let other = RunRecord { id: 8, label: "o".into(), preset: None, detail: String::new(), visible: true, points: vec![point(2000.0, 1.0, 0.25)] };
+        let runs = vec![&run, &other];
+        let long = to_csv_long(&runs);
+        assert_eq!(long.lines().count(), 1 + 3);
+        assert!(long.contains("\"a \"\"b\"\"\""));
+        let wide = to_csv_wide(&runs, Metric::TransmissionPercent);
+        let rows: Vec<&str> = wide.lines().collect();
+        assert_eq!(rows.len(), 3);
+        assert!(rows[1].starts_with("1000.000,50.0") && rows[1].ends_with(','));
+        let json = to_json(&runs, 1);
+        assert!(json.contains("\"insertion_loss_db\": null"));
+        assert!(json.contains("\"label\": \"a \\\"b\\\"\""));
+        let svg = to_svg(&runs, Metric::TransmissionPercent, true);
+        assert!(svg.starts_with("<svg") && svg.trim_end().ends_with("</svg>"));
+        assert_eq!(svg.matches("<polyline").count(), 1);
     }
 }
