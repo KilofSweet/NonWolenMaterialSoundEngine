@@ -9,6 +9,7 @@ use std::collections::{BTreeSet, VecDeque};
 use egui::{Align2, Color32, FontId, Pos2, Rect, Sense, Stroke, Vec2};
 use val_core::config::AppConfig;
 
+use crate::i18n::tr;
 use crate::renderer::EmitterListenerResult;
 
 /// Oldest runs are dropped beyond this many.
@@ -226,7 +227,8 @@ fn freq_label(f: f32) -> String {
 
 pub fn draw_window(ctx: &egui::Context, state: &mut ResultsState, presets: &[String]) {
     let mut open = state.open;
-    egui::Window::new("Results · sound test comparison")
+    egui::Window::new(tr("Results · sound test comparison"))
+        .id(egui::Id::new("results_window"))
         .open(&mut open)
         .default_size([560.0, 640.0])
         .resizable(true)
@@ -234,23 +236,23 @@ pub fn draw_window(ctx: &egui::Context, state: &mut ResultsState, presets: &[Str
             egui::ScrollArea::vertical().show(ui, |ui| {
                 ui.horizontal_wrapped(|ui| {
                     egui::ComboBox::from_id_source("results_metric")
-                        .selected_text(state.metric.label())
+                        .selected_text(tr(state.metric.label()))
                         .show_ui(ui, |ui| {
                             for metric in Metric::ALL {
-                                ui.selectable_value(&mut state.metric, metric, metric.label());
+                                ui.selectable_value(&mut state.metric, metric, tr(metric.label()));
                             }
                         });
-                    ui.checkbox(&mut state.log_x, "Log frequency");
-                    ui.checkbox(&mut state.auto_record, "Record every Apply");
+                    ui.checkbox(&mut state.log_x, tr("Log frequency"));
+                    ui.checkbox(&mut state.auto_record, tr("Record every Apply"));
                 });
                 ui.horizontal(|ui| {
-                    if ui.button("Record current").clicked() {
+                    if ui.button(tr("Record current")).clicked() {
                         state.record_current_requested = true;
                     }
-                    if ui.button("Clear all").clicked() {
+                    if ui.button(tr("Clear all")).clicked() {
                         state.log.runs.clear();
                     }
-                    ui.small(format!("{} run(s), max {}", state.log.runs.len(), MAX_RUNS));
+                    ui.small(format!("{} {} {}", state.log.runs.len(), tr("run(s), max"), MAX_RUNS));
                 });
                 plot(ui, state);
                 ui.add_space(6.0);
@@ -267,7 +269,7 @@ pub fn draw_window(ctx: &egui::Context, state: &mut ResultsState, presets: &[Str
                         } else {
                             run.points.iter().map(|p| p.transmission_percent()).sum::<f32>() / run.points.len() as f32
                         };
-                        ui.small(format!("{} pt · mean {:.3}%", run.points.len(), mean));
+                        ui.small(format!("{} {} · {} {:.3}%", run.points.len(), tr("pt"), tr("mean"), mean));
                         if ui.small_button("x").clicked() {
                             remove = Some(index);
                         }
@@ -279,25 +281,25 @@ pub fn draw_window(ctx: &egui::Context, state: &mut ResultsState, presets: &[Str
                 }
 
                 ui.add_space(8.0);
-                egui::CollapsingHeader::new("Export")
+                egui::CollapsingHeader::new(tr("Export"))
                     .default_open(true)
                     .show(ui, |ui| {
-                        ui.checkbox(&mut state.export_visible_only, "Visible runs only");
+                        ui.checkbox(&mut state.export_visible_only, tr("Visible runs only"));
                         let mut requested: Vec<ExportKind> = Vec::new();
                         ui.horizontal_wrapped(|ui| {
-                            if ui.button("CSV (long)").on_hover_text("One row per run and emitter, all metrics").clicked() {
+                            if ui.button(tr("CSV (long)")).on_hover_text(tr("One row per run and emitter, all metrics")).clicked() {
                                 requested.push(ExportKind::CsvLong);
                             }
-                            if ui.button("CSV (wide)").on_hover_text("Frequency rows x run columns, current metric").clicked() {
+                            if ui.button(tr("CSV (wide)")).on_hover_text(tr("Frequency rows x run columns, current metric")).clicked() {
                                 requested.push(ExportKind::CsvWide);
                             }
                             if ui.button("JSON").clicked() {
                                 requested.push(ExportKind::Json);
                             }
-                            if ui.button("SVG graph").clicked() {
+                            if ui.button(tr("SVG graph")).clicked() {
                                 requested.push(ExportKind::Svg);
                             }
-                            if ui.button("All").clicked() {
+                            if ui.button(tr("All")).clicked() {
                                 requested.extend([ExportKind::CsvLong, ExportKind::CsvWide, ExportKind::Json, ExportKind::Svg]);
                             }
                         });
@@ -314,8 +316,8 @@ pub fn draw_window(ctx: &egui::Context, state: &mut ResultsState, presets: &[Str
                                 }
                             }
                             state.export_status = match failure {
-                                Some(error) => format!("Export failed: {error}"),
-                                None => format!("Wrote {}", written.join(", ")),
+                                Some(error) => format!("{} {error}", tr("Export failed:")),
+                                None => format!("{} {}", tr("Wrote"), written.join(", ")),
                             };
                         }
                         if !state.export_status.is_empty() {
@@ -324,17 +326,17 @@ pub fn draw_window(ctx: &egui::Context, state: &mut ResultsState, presets: &[Str
                     });
 
                 ui.add_space(8.0);
-                egui::CollapsingHeader::new("Batch run across presets")
+                egui::CollapsingHeader::new(tr("Batch run across presets"))
                     .default_open(true)
                     .show(ui, |ui| {
                         if presets.is_empty() {
-                            ui.small("No presets found in configs/.");
+                            ui.small(tr("No presets found in configs/."));
                         }
                         ui.horizontal(|ui| {
-                            if ui.small_button("All").clicked() {
+                            if ui.small_button(tr("All")).clicked() {
                                 state.batch_selection = presets.iter().cloned().collect();
                             }
-                            if ui.small_button("None").clicked() {
+                            if ui.small_button(tr("None")).clicked() {
                                 state.batch_selection.clear();
                             }
                         });
@@ -351,13 +353,13 @@ pub fn draw_window(ctx: &egui::Context, state: &mut ResultsState, presets: &[Str
                         let selected = presets.iter().filter(|n| state.batch_selection.contains(*n)).count();
                         ui.horizontal(|ui| {
                             let can_run = selected > 0 && !state.batch_active;
-                            if ui.add_enabled(can_run, egui::Button::new(format!("Run batch ({selected})"))).clicked() {
+                            if ui.add_enabled(can_run, egui::Button::new(format!("{} ({selected})", tr("Run batch")))).clicked() {
                                 state.run_batch_requested = true;
                             }
                             if state.batch_active {
                                 let done = state.batch_total.saturating_sub(state.batch_queue.len());
-                                ui.label(format!("Running {done}/{}", state.batch_total));
-                                if ui.button("Cancel").clicked() {
+                                ui.label(format!("{} {done}/{}", tr("Running"), state.batch_total));
+                                if ui.button(tr("Cancel")).clicked() {
                                     state.cancel_requested = true;
                                 }
                             }
@@ -365,7 +367,7 @@ pub fn draw_window(ctx: &egui::Context, state: &mut ResultsState, presets: &[Str
                         for error in &state.batch_errors {
                             ui.colored_label(Color32::from_rgb(235, 120, 95), error.as_str());
                         }
-                        ui.small("Each preset is loaded, rebuilt and recorded in turn. The last preset stays loaded; unsaved draft edits are replaced.");
+                        ui.small(tr("Each preset is loaded, rebuilt and recorded in turn. The last preset stays loaded; unsaved draft edits are replaced."));
                     });
             });
         });
@@ -391,7 +393,7 @@ fn plot(ui: &mut egui::Ui, state: &ResultsState) {
         painter.text(
             rect.center(),
             Align2::CENTER_CENTER,
-            "No data yet: Apply a configuration or run a batch",
+            tr("No data yet: Apply a configuration or run a batch"),
             FontId::proportional(13.0),
             Color32::GRAY,
         );
@@ -450,8 +452,8 @@ fn plot(ui: &mut egui::Ui, state: &ResultsState) {
         painter.line_segment([Pos2::new(x, plot_rect.top()), Pos2::new(x, plot_rect.bottom())], grid);
         painter.text(Pos2::new(x, plot_rect.bottom() + 4.0), Align2::CENTER_TOP, freq_label(f), FontId::monospace(10.0), text_col);
     }
-    painter.text(rect.left_top() + Vec2::new(6.0, 3.0), Align2::LEFT_TOP, metric.label(), FontId::proportional(11.0), text_col);
-    painter.text(rect.right_bottom() - Vec2::new(6.0, 3.0), Align2::RIGHT_BOTTOM, "Hz", FontId::proportional(11.0), text_col);
+    painter.text(rect.left_top() + Vec2::new(6.0, 3.0), Align2::LEFT_TOP, tr(metric.label()), FontId::proportional(11.0), text_col);
+    painter.text(rect.right_bottom() - Vec2::new(6.0, 3.0), Align2::RIGHT_BOTTOM, tr("Hz"), FontId::proportional(11.0), text_col);
 
     let mut nearest: Option<(f32, String)> = None;
     let hover = response.hover_pos();
@@ -466,7 +468,7 @@ fn plot(ui: &mut egui::Ui, state: &ResultsState) {
             if let Some(h) = hover {
                 let d = h.distance(*pos);
                 if d < 14.0 && nearest.as_ref().map_or(true, |(best, _)| d < *best) {
-                    nearest = Some((d, format!("{} · {} · {:.0} Hz · {:.4}", run.label, run.points[idx].emitter, f, v)));
+                    nearest = Some((d, format!("{} · {} · {:.0} {} · {:.4}", run.label, run.points[idx].emitter, f, tr("Hz"), v)));
                 }
             }
         }
